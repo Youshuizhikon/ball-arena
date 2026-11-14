@@ -8960,6 +8960,7 @@
     else if (type === "ultimate") trainingUltimate();
     else if (type === "domain") trainingDomain();
     else if (type === "combo") trainingCombo();
+    else if (type === "teleport") trainingTeleport();
   }
 
   function changeTrainingCharacter(characterId) {

@@ -5649,6 +5649,265 @@ body.is-training .auto-badge .live-dot {
   }
 }
 
+@media (max-width: 600px) {
+  /* Header: brand on its own row, controls on the next row. */
+  .site-header {
+    flex-wrap: wrap;
+    align-items: center;
+    row-gap: 8px;
+    min-height: 0;
+  }
+
+  .brand {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .brand-title {
+    font-size: 20px;
+  }
+
+  .header-actions {
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 5px;
+  }
+
+  .header-link {
+    flex: 0 0 auto;
+    min-height: 30px;
+    padding: 0 8px;
+    font-size: 8px;
+  }
+
+  .header-link span {
+    white-space: nowrap;
+  }
+
+  .team-edit-btn {
+    width: auto;
+    padding: 0 8px;
+    font-size: 8px;
+  }
+
+  .team-edit-btn::after {
+    content: none;
+  }
+
+  .team-mode-control {
+    flex: 0 0 auto;
+    min-height: 30px;
+  }
+
+  .info-button {
+    width: 30px;
+    height: 30px;
+    font-size: 12px;
+  }
+
+  /* Footer controls: never split Chinese labels across lines. */
+  .footer-tools,
+  .footer-group {
+    flex-wrap: wrap;
+  }
+
+  .footer-tool,
+  .footer-tool span,
+  .bgm-playlist {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  .footer-tool span {
+    white-space: nowrap;
+  }
+
+  .footer-tools {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .footer-group:not(.footer-group--music) {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  .footer-group:not(.footer-group--music) .footer-tool {
+    justify-content: center;
+    width: 100%;
+  }
+
+  .footer-group--music {
+    justify-content: center;
+    width: 100%;
+    padding-left: 0;
+    border-left: 0;
+  }
+
+  /* Keep the mobile control sheet compact instead of covering the arena. */
+  body.is-pve .pve-dock,
+  body.is-training .training-dock {
+    position: fixed;
+    right: 8px;
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    left: 8px;
+    z-index: 40;
+    width: auto;
+    max-height: 46svh;
+    margin: 0;
+    padding: 8px;
+    overflow-x: hidden;
+    overflow-y: auto;
+    border-radius: 14px;
+    background:
+      radial-gradient(ellipse at 92% 0%, rgba(255, 171, 73, 0.08), transparent 32%),
+      rgba(8, 12, 20, 0.98);
+    box-shadow: 0 18px 50px rgba(0, 0, 0, 0.58);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+  }
+
+  body.is-pve .pve-dock .training-dock-title,
+  body.is-pve .pve-dock .training-feedback,
+  body.is-pve .pve-dock .training-dock-foot,
+  body.is-training .training-dock .training-dock-title,
+  body.is-training .training-dock .training-feedback,
+  body.is-training .training-dock .training-dock-foot {
+    display: none;
+  }
+
+  body.is-pve .pve-dock .training-dock-head,
+  body.is-training .training-dock .training-dock-head {
+    display: block;
+    padding-bottom: 6px;
+  }
+
+  body.is-pve .pve-dock .training-dock-actions,
+  body.is-training .training-dock .training-dock-actions {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 5px;
+  }
+
+  body.is-pve .pve-dock .training-select {
+    flex: 1 1 130px;
+    min-height: 28px;
+    font-size: 7px;
+  }
+
+  body.is-pve .pve-dock .training-select > span,
+  body.is-training .training-dock .training-select > span {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  body.is-pve .pve-dock .training-select select,
+  body.is-training .training-dock .training-select select {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  body.is-pve .pve-dock .training-action,
+  body.is-training .training-dock .training-action {
+    flex: 0 0 auto;
+    min-height: 28px;
+    padding: 0 7px;
+    font-size: 7px;
+    white-space: nowrap;
+  }
+
+  /* Hide secondary actions on the small sheet; the header still has return. */
+  #pveCameraBtn,
+  #trainingCameraBtn,
+  #trainingExpandBtn,
+  #trainingTextBtn {
+    display: none;
+  }
+
+  body.is-pve .pve-dock .training-dock-body,
+  body.is-training .training-dock .training-dock-body {
+    display: grid;
+    grid-template-columns: 100px minmax(0, 1fr);
+    gap: 6px;
+    padding: 6px 0 0;
+    align-items: stretch;
+  }
+
+  body.is-pve .pve-dock .training-move,
+  body.is-training .training-dock .training-move {
+    padding: 6px;
+    gap: 4px;
+  }
+
+  body.is-pve .pve-dock .training-caption,
+  body.is-training .training-dock .training-caption,
+  body.is-pve .pve-dock .training-move-note,
+  body.is-training .training-dock .training-move-note {
+    display: none;
+  }
+
+  body.is-pve .pve-dock .move-pad,
+  body.is-training .training-dock .move-pad {
+    grid-template-columns: repeat(3, 30px);
+    grid-template-rows: repeat(2, 30px);
+    gap: 3px;
+  }
+
+  body.is-pve .pve-dock .training-skills {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+  }
+
+  body.is-training .training-dock .training-skills {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+  }
+
+  body.is-pve .pve-dock .training-skill,
+  body.is-training .training-dock .training-skill {
+    min-height: 48px;
+    padding: 4px 5px;
+    gap: 2px;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+  }
+
+  body.is-pve .pve-dock .training-skill kbd,
+  body.is-training .training-dock .training-skill kbd {
+    min-width: 14px;
+    padding: 1px 3px;
+    font-size: 7px;
+  }
+
+  body.is-pve .pve-dock .training-skill-copy strong,
+  body.is-training .training-dock .training-skill-copy strong {
+    font-size: 9px;
+    line-height: 1.15;
+  }
+
+  body.is-pve .pve-dock .training-skill-copy em,
+  body.is-training .training-dock .training-skill-copy em {
+    font-size: 6.5px;
+  }
+
+  /* Keep the arena above the compact sheet and drop the covered footer. */
+  body.is-pve .stage,
+  body.is-training .stage {
+    height: clamp(260px, calc(100svh - 450px), 460px);
+    min-height: 260px;
+  }
+
+  body.is-pve .game-footer,
+  body.is-training .game-footer {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

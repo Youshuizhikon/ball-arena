@@ -6,6 +6,14 @@
     return Math.min(max, Math.max(min, value));
   }
 
+  // "255, 92, 103" -> 0xff5c67
+  function hexToNumber(rgb) {
+    const parts = String(rgb || "255, 255, 255")
+      .split(",")
+      .map((part) => clamp(Math.round(Number(part.trim()) || 0), 0, 255));
+    return (parts[0] << 16) | (parts[1] << 8) | parts[2];
+  }
+
   class BallArenaPixiFX {
     constructor(canvas) {
       this.canvas = canvas;
@@ -115,6 +123,206 @@
       this.world.position.set(view.w / 2 + shakeX - camera.x, view.h / 2 + shakeY - camera.y);
       this.app.renderer.render(this.app.stage);
       this.canvas.hidden = false;
+    }
+
+    /* ------------------------------------------------------------------
+       Domain overture
+       A short, character-specific full-screen performance that plays the
+       moment a domain opens: falling slashes for Sukuna, collapsing
+       information rings for Gojo, and so on.
+       ------------------------------------------------------------------ */
+    domainOverture(charId = "blaze", paletteRgb = "255, 92, 103") {
+      if (!this.ok || !this.enabled) return;
+      const width = this.width || 640;
+      const height = this.height || 360;
+      const container = new PIXI.Container();
+      const tint = hexToNumber(paletteRgb);
+      const cx = width / 2;
+      const cy = height / 2;
+
+      if (charId === "frost") {
+        // 無量空処 — rings of information collapsing inward.
+        for (let i = 0; i < 7; i += 1) {
+          const ring = new PIXI.Graphics();
+          ring.lineStyle(1.6, i % 2 ? 0x8fd6ff : 0xffffff, 0.75);
+          ring.drawRect(-90 - i * 26, -34 - i * 9, 180 + i * 52, 68 + i * 18);
+          ring.position.set(cx, cy);
+          ring.alpha = 0;
+          container.addChild(ring);
+          global.gsap.to(ring, {
+            alpha: 0.9,
+            duration: 0.16,
+            delay: i * 0.045,
+          });
+          global.gsap.to(ring, {
+            scaleX: 0.16,
+            scaleY: 0.16,
+            alpha: 0,
+            duration: 0.62,
+            delay: i * 0.045 + 0.16,
+            ease: "power3.in",
+          });
+        }
+        const flash = new PIXI.Graphics();
+        flash.beginFill(0xdff2ff, 1);
+        flash.drawRect(0, 0, width, height);
+        flash.alpha = 0;
+        container.addChild(flash);
+        global.gsap
+          .timeline()
+          .to(flash, { alpha: 0.5, duration: 0.1 })
+          .to(flash, { alpha: 0, duration: 0.5, ease: "power2.out" });
+      } else if (charId === "volt") {
+        // Golden column of light.
+        const column = new PIXI.Graphics();
+        column.beginFill(0xffe08a, 1);
+        column.drawRect(-30, -height, 60, height * 2);
+        column.position.set(cx, cy);
+        column.alpha = 0;
+        container.addChild(column);
+        const core = new PIXI.Graphics();
+        core.beginFill(0xffffff, 1);
+        core.drawRect(-8, -height, 16, height * 2);
+        core.position.set(cx, cy);
+        core.alpha = 0;
+        container.addChild(core);
+        global.gsap
+          .timeline()
+          .to(column, { alpha: 0.85, scaleX: 4.5, duration: 0.42, ease: "power2.out" })
+          .to(column, { alpha: 0, duration: 0.4 })
+          .to(core, { alpha: 1, scaleX: 0.4, duration: 0.2 }, 0.1)
+          .to(core, { alpha: 0, duration: 0.35 }, 0.34);
+      } else if (charId === "umbra") {
+        // Petals of the lingering dream swirling in.
+        for (let i = 0; i < 26; i += 1) {
+          const petal = new PIXI.Sprite(this.glow);
+          petal.anchor.set(0.5);
+          petal.tint = i % 3 === 0 ? 0xffffff : i % 2 === 0 ? 0xff6a96 : 0xc77bff;
+          petal.scale.set(0.16 + Math.random() * 0.2);
+          const a = (i / 26) * Math.PI * 2;
+          const radius = 260 + Math.random() * 180;
+          petal.position.set(cx + Math.cos(a) * radius, cy + Math.sin(a) * radius * 0.6);
+          petal.alpha = 0;
+          container.addChild(petal);
+          global.gsap.to(petal, {
+            x: cx + Math.cos(a + 2.4) * 26,
+            y: cy + Math.sin(a + 2.4) * 18,
+            alpha: 0.95,
+            duration: 0.5,
+            delay: i * 0.018,
+            ease: "power2.in",
+          });
+          global.gsap.to(petal, {
+            alpha: 0,
+            duration: 0.35,
+            delay: i * 0.018 + 0.5,
+          });
+        }
+      } else if (charId === "thorn") {
+        // Brambles racing outward from the caster.
+        for (let i = 0; i < 12; i += 1) {
+          const a = (i / 12) * Math.PI * 2;
+          const branch = new PIXI.Graphics();
+          branch.lineStyle(2.4, 0x8bf0a8, 0.9);
+          branch.moveTo(0, 0);
+          branch.lineTo(Math.cos(a) * 150, Math.sin(a) * 150);
+          branch.position.set(cx, cy);
+          branch.scale.set(0.05, 1);
+          container.addChild(branch);
+          global.gsap.to(branch, {
+            scaleX: 1,
+            duration: 0.42,
+            delay: i * 0.02,
+            ease: "power3.out",
+          });
+          global.gsap.to(branch, { alpha: 0, duration: 0.4, delay: 0.45 + i * 0.02 });
+        }
+      } else {
+        // 伏魔御厨子 — a rain of slashes falling from above.
+        for (let i = 0; i < 18; i += 1) {
+          const streak = new PIXI.Graphics();
+          streak.beginFill(i % 4 === 0 ? 0xffffff : tint, 1);
+          streak.drawRect(-2.5, 0, 5, 120);
+          streak.position.set((i / 18) * width + Math.random() * 40 - 20, -140);
+          streak.rotation = 0.28;
+          streak.alpha = 0;
+          container.addChild(streak);
+          global.gsap.to(streak, {
+            y: height + 160,
+            alpha: 0.95,
+            duration: 0.4 + Math.random() * 0.22,
+            delay: i * 0.028,
+            ease: "power2.in",
+          });
+          global.gsap.to(streak, { alpha: 0, duration: 0.14, delay: 0.44 + i * 0.028 });
+        }
+        const surge = new PIXI.Graphics();
+        surge.beginFill(0xffffff, 1);
+        surge.drawRect(0, 0, width, height);
+        surge.alpha = 0;
+        container.addChild(surge);
+        global.gsap
+          .timeline()
+          .to(surge, { alpha: 0.34, duration: 0.09 })
+          .to(surge, { alpha: 0, duration: 0.42, ease: "power2.out" });
+      }
+
+      this.screenLayer.addChild(container);
+      const timer = global.gsap.delayedCall(1.6, () => {
+        if (container.parent) container.parent.removeChild(container);
+        container.destroy({ children: true });
+        this.tweens = this.tweens.filter((item) => item !== timer);
+      });
+      this.tweens.push(timer);
+    }
+
+    /* Black flash: horizontal glitch slices plus a hard white cut. */
+    blackFlashOverture(paletteRgb = "255, 92, 103") {
+      if (!this.ok || !this.enabled) return;
+      const width = this.width || 640;
+      const height = this.height || 360;
+      const container = new PIXI.Container();
+      const tint = hexToNumber(paletteRgb);
+      for (let i = 0; i < 12; i += 1) {
+        const slice = new PIXI.Graphics();
+        slice.beginFill(i % 3 === 0 ? 0xffffff : tint, 1);
+        // Broken segments rather than full-width bars, so it reads as a glitch.
+        const segWidth = width * (0.12 + Math.random() * 0.4);
+        slice.drawRect(0, 0, segWidth, 2 + Math.random() * 6);
+        slice.x = Math.random() * (width - segWidth);
+        slice.y = Math.random() * height;
+        slice.alpha = 0;
+        container.addChild(slice);
+        global.gsap.to(slice, {
+          alpha: 0.5,
+          x: slice.x + (Math.random() - 0.5) * 90,
+          duration: 0.04,
+          delay: i * 0.016,
+        });
+        global.gsap.to(slice, {
+          alpha: 0,
+          x: slice.x + (Math.random() - 0.5) * 90,
+          duration: 0.13,
+          delay: i * 0.016 + 0.05,
+        });
+      }
+      // One hard white cut that flashes for a single beat.
+      const cut = new PIXI.Graphics();
+      cut.beginFill(0xffffff, 1);
+      cut.drawRect(0, height * 0.5 - 3, width, 6);
+      cut.alpha = 0;
+      container.addChild(cut);
+      global.gsap
+        .timeline()
+        .to(cut, { alpha: 0.75, duration: 0.04 })
+        .to(cut, { alpha: 0, duration: 0.12, ease: "power2.out" });
+      this.screenLayer.addChild(container);
+      const timer = global.gsap.delayedCall(0.6, () => {
+        if (container.parent) container.parent.removeChild(container);
+        container.destroy({ children: true });
+        this.tweens = this.tweens.filter((item) => item !== timer);
+      });
+      this.tweens.push(timer);
     }
 
     addEffect(container, duration, onComplete) {

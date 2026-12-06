@@ -38,6 +38,10 @@
     blueHpText: document.getElementById("blueHpText"),
     redHpFill: document.getElementById("redHpFill"),
     blueHpFill: document.getElementById("blueHpFill"),
+    redHpGhost: document.getElementById("redHpGhost"),
+    blueHpGhost: document.getElementById("blueHpGhost"),
+    redHpShell: document.querySelector("#redPanel .hp-shell"),
+    blueHpShell: document.querySelector("#bluePanel .hp-shell"),
     redShieldChip: document.getElementById("redShieldChip"),
     blueShieldChip: document.getElementById("blueShieldChip"),
     redUltLabel: document.getElementById("redUltLabel"),
@@ -631,6 +635,15 @@
     time: 0,
     shake: 0,
     hitStop: 0,
+    hitStopPeak: 0,
+    shakeDirX: 0,
+    shakeDirY: 0,
+    shakeDirStrength: 0,
+    slowmo: 0,
+    slowmoScale: 1,
+    impactFrame: 0,
+    impactFrameRgb: "255, 255, 255",
+    sigFx: [],
     screenFlash: 0,
     screenFlashRgb: "255, 255, 255",
     impactLines: 0,
@@ -1230,6 +1243,8 @@
     S.shake = Math.max(S.shake, 24);
     S.hitStop = Math.max(S.hitStop, 0.11);
     bus.emit("ability:cast", { ability: "sukuna.summon", caster: owner, target: summon });
+    // The ground takes the weight of the summon.
+    spawnSignatureFx("mahoraga", summon.x, summon.y, 0, { radius: 190 });
     showSideNotice(owner.team, "召唤", "魔虚罗", 1.5);
     return summon;
   }
@@ -1245,6 +1260,12 @@
     S.screenFlashRgb = "156, 255, 112";
     S.shake = Math.max(S.shake, 14);
     bus.emit("ability:cast", { ability: "sukuna.chimera", caster: owner, target: chimera });
+    // Afterimages of the pounce.
+    for (let i = 0; i < 4; i += 1) {
+      spawnSignatureFx("chimera", chimera.x, chimera.y, Math.atan2(target.y - chimera.y, target.x - chimera.x), {
+        radius: chimera.r * 1.1,
+      });
+    }
     showSideNotice(owner.team, "嵌合", "嵌合兽", 1.4);
     return chimera;
   }
@@ -1754,6 +1775,13 @@
     S.darkPulse = Math.max(S.darkPulse, 0.52);
     S.shake = Math.max(S.shake, 21);
     S.hitStop = Math.max(S.hitStop, 0.1);
+    S.hitStopPeak = Math.max(S.hitStopPeak, S.hitStop);
+    bus.emit("ability:cast", {
+      ability: "blackFlash",
+      caster: attacker,
+      target,
+      angle,
+    });
     showBlackFlashCutIn();
     showSkillToast(attacker.char, "黑闪", "咒术");
     if (!attacker.meterReady) gainMeter(attacker, 16);
@@ -2563,6 +2591,28 @@
     fighter.stunTimer = Math.max(0, fighter.stunTimer - dt);
     fighter.voidMark = Math.max(0, (fighter.voidMark || 0) - dt);
 
+    // Squash & stretch: a hit compresses the orb, then it springs back.
+    if (fighter.squash) {
+      fighter.squash = Math.max(0, fighter.squash - dt * 4.2);
+      if (fighter.squash <= 0) fighter.squash = 0;
+    }
+    if (fighter.stretch) {
+      fighter.stretch = Math.max(0, fighter.stretch - dt * 3.4);
+      if (fighter.stretch <= 0) fighter.stretch = 0;
+    }
+
+    // HP ghost bar trails the real value, then catches up.
+    if (!fighter.isSummon && !fighter.isAlly && fighter.maxHp > 0) {
+      const targetHp = fighter.infiniteHp ? fighter.maxHp : fighter.hp;
+      if (fighter.hpGhost == null) fighter.hpGhost = targetHp;
+      if (fighter.hpGhost > targetHp) {
+        fighter.hpGhost = Math.max(targetHp, fighter.hpGhost - fighter.maxHp * 0.42 * dt);
+      } else if (fighter.hpGhost < targetHp) {
+        fighter.hpGhost = targetHp;
+      }
+      updateHpGhostHud(fighter);
+    }
+
     if (fighter.shieldTimer > 0) {
       fighter.shieldTimer = Math.max(0, fighter.shieldTimer - dt);
       if (fighter.shieldTimer <= 0) {
@@ -3212,11 +3262,13 @@
       grantShield(me, 28, 4.5);
       spawnBurst(me.x, me.y, me.palette, 14, 120);
       spawnRing(me.x, me.y, me.r * 0.7, me.r * 2.8, 0.5, me.palette.rgb, 1.8);
+      spawnSignatureFx("thorn", me.x, me.y, Math.atan2(target.y - me.y, target.x - me.x));
     } else if (id === "aegis") {
       if (me.hp / me.maxHp > 0.8 && me.shield > 0) return false;
       grantShield(me, 35, 5);
       spawnBurst(me.x, me.y, me.palette, 16, 140);
       spawnRing(me.x, me.y, me.r * 0.7, me.r * 3, 0.5, me.palette.rgb, 2);
+      spawnSignatureFx("aegis", me.x, me.y, 0, { radius: me.r * 2.1 });
     } else {
       return false;
     }
@@ -3317,6 +3369,21 @@
     me.vx -= Math.cos(angle) * 95 * scale;
     me.vy -= Math.sin(angle) * 95 * scale;
     S.shake = Math.max(S.shake, type === "purple" || type === "unlimited" ? 12 : 2.5);
+
+    // Signature marks left by the technique itself.
+    const spawnX = me.x + Math.cos(angle) * startDist;
+    const spawnY = me.y + Math.sin(angle) * startDist;
+    if (type === "dismantle") {
+      spawnSignatureFx("blaze", spawnX, spawnY, angle, { length: 120, width: 9 });
+    } else if (type === "fire") {
+      spawnSignatureFx("blaze", spawnX, spawnY, angle, {
+        length: 150,
+        width: 22,
+        rgb: "255, 122, 58",
+      });
+    } else if (type === "purple" || type === "unlimited") {
+      spawnSignatureFx("frost", spawnX, spawnY, angle, { mode: "purple", radius: 120 });
+    }
 
     if (type === "dismantle") {
       for (let i = 0; i < 3; i += 1) {
@@ -3517,6 +3584,8 @@
     me.vy -= Math.sin(angle) * 55 * scale;
     spawnRing(me.x, me.y, me.r * 0.4, me.r * 5.8, 0.55, "255, 66, 82", 2.8);
     spawnRing(me.x, me.y, me.r * 0.2, me.r * 3.4, 0.4, "255, 248, 236", 1.5);
+    // 赫 shoves everything away from the caster.
+    spawnSignatureFx("frost", me.x, me.y, angle, { mode: "red", radius: 74 });
     for (let i = 0; i < 4; i += 1) {
       const a = angle + rand(-0.8, 0.8);
       spawnLightning(
@@ -3745,6 +3814,16 @@
 
     if (isFrost) {
       bus.emit("ability:cast", { ability: "gojo.cang", caster: me, target });
+      // 苍 drags the space around it inward.
+      spawnSignatureFx("frost", me.x + Math.cos(angle) * startDist, me.y + Math.sin(angle) * startDist, angle, {
+        mode: "blue",
+        radius: 88,
+      });
+    } else if (me.charId === "volt") {
+      // Saber cuts the air with an arcing wind blade.
+      spawnSignatureFx("volt", me.x + Math.cos(angle) * startDist, me.y + Math.sin(angle) * startDist, angle, {
+        radius: 70,
+      });
     }
     me.vx -= Math.cos(angle) * 70 * scale;
     me.vy -= Math.sin(angle) * 70 * scale;
@@ -3929,6 +4008,23 @@
         enhanced ? "255, 63, 98" : me.palette.rgb,
         enhanced ? 2.8 : 2,
       );
+      // Signature mark of the attacker.
+      if (me.charId === "blaze") {
+        spawnSignatureFx("blaze", target.x, target.y, targetAngle, {
+          length: 130,
+          width: 14,
+        });
+      } else if (me.charId === "volt") {
+        spawnSignatureFx("volt", me.x, me.y, angle, { radius: 82 });
+      } else if (me.charId === "umbra") {
+        for (let i = 0; i < 3; i += 1) {
+          spawnSignatureFx("umbra", target.x, target.y, targetAngle);
+        }
+      } else if (me.charId === "aegis") {
+        spawnSignatureFx("aegis", target.x, target.y, targetAngle, { radius: target.r * 1.7 });
+      } else if (me.charId === "thorn") {
+        spawnSignatureFx("thorn", target.x, target.y, targetAngle, { radius: 62 });
+      }
       if (crit) {
         floaters.push({
           x: target.x,
@@ -4082,6 +4178,13 @@
           220,
         );
         bus.emit("ability:cast", { ability: "saber.wind", target, angle });
+        // The wind blade leaves an arcing trail behind it.
+        for (let i = 0; i < 2; i += 1) {
+          spawnSignatureFx("volt", target.x, target.y, angle + (i - 0.5) * 0.4, {
+            radius: 74 + i * 16,
+            span: 1.9,
+          });
+        }
         damageFighter(target, 8, angle, "technique", attacker);
         if (target.dead || S.phase !== "battle") return;
         S.shake = Math.max(S.shake, 4);
@@ -6686,22 +6789,66 @@
         size: 12 * view.scale,
       });
     } else if (damage > 0) {
+      const heavy = kind === "melee" || kind === "ultimate" || kind === "blackFlash";
+      const side = rand(-1, 1) * (heavy ? 34 : 20) * view.scale;
       floaters.push({
         x: target.x + rand(-8, 8) * view.scale,
         y: target.y - target.r - 8 * view.scale,
-        vy: -31 * view.scale,
+        vy: (heavy ? -78 : -52) * view.scale,
+        vx: side,
+        gravity: (heavy ? 210 : 150) * view.scale,
         text: `-${damage}`,
-        color: "#ffffff",
+        color: kind === "blackFlash" ? "#fff4c9" : "#ffffff",
         accent: target.palette.rgb,
-        life: 0.82,
-        maxLife: 0.82,
-        size: (kind === "melee" || kind === "ultimate" ? 17 : kind === "domain" ? 12 : 14) * view.scale,
+        life: heavy ? 0.92 : 0.78,
+        maxLife: heavy ? 0.92 : 0.78,
+        size: (kind === "melee" || kind === "ultimate" ? 18 : kind === "domain" ? 12 : 15) * view.scale,
       });
     }
 
     const shakeBase = kind === "ultimate" ? 10 : kind === "melee" ? 8.2 : kind === "chain" ? 3.2 : kind === "domain" ? 2.2 : 4.4;
     S.shake = Math.min(19, S.shake + shakeBase);
-    S.hitStop = Math.max(S.hitStop, kind === "ultimate" ? 0.055 : kind === "melee" ? 0.045 : kind === "domain" ? 0.012 : 0.022);
+
+    // Hitstop scales with the weight of the blow, so light taps stay snappy.
+    const stopBase =
+      kind === "blackFlash"
+        ? 0.13
+        : kind === "ultimate"
+          ? 0.095
+          : kind === "melee"
+            ? 0.062
+            : kind === "domain"
+              ? 0.012
+              : kind === "chain"
+                ? 0.018
+                : 0.028;
+    const stop = stopBase * (1 + Math.min(0.75, damage / 95));
+    if (stop > S.hitStop) {
+      S.hitStop = stop;
+      S.hitStopPeak = stop;
+    }
+
+    // Directional camera kick along the hit vector.
+    const kick =
+      (kind === "blackFlash" ? 9.5 : kind === "ultimate" ? 7.4 : kind === "melee" ? 5 : 3) *
+      view.scale *
+      enrage;
+    S.shakeDirX = Math.cos(angle);
+    S.shakeDirY = Math.sin(angle);
+    S.shakeDirStrength = Math.max(S.shakeDirStrength, kick);
+
+    // Squash the victim along the hit axis.
+    target.squash = Math.min(0.4, (target.squash || 0) + 0.2 + damage * 0.0015);
+    target.squashAngle = angle;
+
+    // Heavy blows drop into a short slow-motion beat.
+    if (kind === "blackFlash" || kind === "ultimate") {
+      if (S.slowmo < 0.16) {
+        S.slowmo = 0.2;
+        S.slowmoScale = 0.32;
+      }
+    }
+
     if (!target.isSummon) {
       updateFighterHud(target);
       flashPanel(target.team);
@@ -6774,6 +6921,19 @@
     }
 
     return true;
+  }
+
+  function updateHpGhostHud(fighter) {
+    if (!fighter || fighter.isSummon || fighter.isAlly) return;
+    const isRed = fighter.team === "red";
+    const ghost = isRed ? UI.redHpGhost : UI.blueHpGhost;
+    const shell = isRed ? UI.redHpShell : UI.blueHpShell;
+    if (!ghost || !shell) return;
+    const max = fighter.maxHp || 1;
+    const pct = clamp((fighter.hpGhost / max) * 100, 0, 100);
+    ghost.style.width = `${pct}%`;
+    const hurt = fighter.hpGhost > (fighter.infiniteHp ? fighter.maxHp : fighter.hp) + 0.5;
+    shell.classList.toggle("is-hurt", hurt);
   }
 
   function updateFighterHud(fighter, force = false) {
@@ -9961,6 +10121,422 @@
     }
   }
 
+  /* ------------------------------------------------------------------
+     Signature effects
+     Every fighter leaves its own mark on the battlefield instead of
+     sharing one generic burst: Sukuna cuts scars, Gojo bends space,
+     Saber arcs the wind, Acheron scatters dream petals, and so on.
+     ------------------------------------------------------------------ */
+
+  function pushSignatureFx(fx) {
+    fx.maxLife = fx.maxLife || 0.8;
+    fx.life = fx.maxLife;
+    fx.age = 0;
+    fx.seed = fx.seed == null ? rng.next() * TAU : fx.seed;
+    S.sigFx.push(fx);
+    if (S.sigFx.length > 110) S.sigFx.splice(0, S.sigFx.length - 110);
+  }
+
+  function spawnSignatureFx(charId, x, y, angle, opts = {}) {
+    const scale = view.scale;
+    switch (charId) {
+      case "blaze":
+        // 斩击裂痕 — a hot scar torn across the ground.
+        pushSignatureFx({
+          kind: "scar",
+          x,
+          y,
+          angle,
+          length: (opts.length || 170) * scale,
+          width: (opts.width || 18) * scale,
+          rgb: opts.rgb || "255, 42, 62",
+          life: 0.95,
+          maxLife: 0.95,
+        });
+        break;
+      case "frost": {
+        const mode = opts.mode || "blue";
+        if (mode === "blue") {
+          // 苍 — gravity vortex that drags everything inward.
+          pushSignatureFx({
+            kind: "vortex",
+            x,
+            y,
+            angle,
+            radius: (opts.radius || 95) * scale,
+            rgb: "88, 207, 255",
+            life: 0.75,
+            maxLife: 0.75,
+          });
+        } else if (mode === "red") {
+          // 赫 — repulsion wave that shoves outward.
+          pushSignatureFx({
+            kind: "repel",
+            x,
+            y,
+            angle,
+            radius: (opts.radius || 72) * scale,
+            rgb: "255, 62, 103",
+            life: 0.6,
+            maxLife: 0.6,
+          });
+        } else {
+          // 虚式·茈 — space folding in on itself.
+          pushSignatureFx({
+            kind: "warp",
+            x,
+            y,
+            angle,
+            radius: (opts.radius || 130) * scale,
+            rgb: "176, 92, 255",
+            life: 1.15,
+            maxLife: 1.15,
+          });
+        }
+        break;
+      }
+      case "volt":
+        // 风王结界 — an arcing wind blade that trails the swing.
+        pushSignatureFx({
+          kind: "arc",
+          x,
+          y,
+          angle,
+          radius: (opts.radius || 92) * scale,
+          span: opts.span || 1.5,
+          life: 0.42,
+          maxLife: 0.42,
+        });
+        break;
+      case "umbra":
+        // 残梦 — a petal of the lingering dream drifting down.
+        pushSignatureFx({
+          kind: "petal",
+          x: x + rand(-14, 14) * scale,
+          y: y + rand(-14, 14) * scale,
+          vx: rand(-26, 26) * scale,
+          vy: rand(-42, -14) * scale,
+          gravity: rand(14, 26) * scale,
+          spinRate: rand(-3.4, 3.4),
+          size: rand(3.4, 6.4) * scale,
+          life: rand(1.1, 1.8),
+          maxLife: 1.8,
+        });
+        break;
+      case "thorn":
+        // 荆棘 — brambles that grow out of the ground.
+        pushSignatureFx({
+          kind: "thorn",
+          x,
+          y,
+          angle,
+          radius: (opts.radius || 80) * scale,
+          grow: 0,
+          life: 1.5,
+          maxLife: 1.5,
+        });
+        break;
+      case "aegis":
+        // 白银之壁 — hexagonal facets of the barrier catching the light.
+        pushSignatureFx({
+          kind: "hex",
+          x,
+          y,
+          angle,
+          radius: (opts.radius || 46) * scale,
+          life: 0.9,
+          maxLife: 0.9,
+        });
+        break;
+      case "mahoraga":
+        // 魔虚罗 — the ground takes the weight of the summon.
+        pushSignatureFx({
+          kind: "quake",
+          x,
+          y,
+          angle,
+          radius: (opts.radius || 150) * scale,
+          life: 0.8,
+          maxLife: 0.8,
+        });
+        for (let i = 0; i < 9; i += 1) {
+          const a = rand(0, TAU);
+          const d = rand(24, 120) * scale;
+          pushSignatureFx({
+            kind: "debris",
+            x: x + Math.cos(a) * d,
+            y: y + Math.sin(a) * d,
+            vx: Math.cos(a) * rand(30, 90) * scale,
+            vy: rand(-110, -40) * scale,
+            gravity: 320 * scale,
+            spinRate: rand(-8, 8),
+            size: rand(1.6, 3.6) * scale,
+            life: rand(0.5, 0.9),
+            maxLife: 0.9,
+          });
+        }
+        break;
+      case "chimera":
+        // 嵌合兽 — afterimages left by the pounce.
+        pushSignatureFx({
+          kind: "afterimage",
+          x,
+          y,
+          angle,
+          radius: (opts.radius || 30) * scale,
+          life: 0.4,
+          maxLife: 0.4,
+        });
+        break;
+      default:
+        break;
+    }
+  }
+
+  function updateSignatureFx(dt) {
+    if (!S.sigFx.length) return;
+    for (const fx of S.sigFx) {
+      fx.life -= dt;
+      fx.age += dt;
+      if (fx.kind === "petal" || fx.kind === "debris") {
+        fx.vy += fx.gravity * dt;
+        fx.x += fx.vx * dt;
+        fx.y += fx.vy * dt;
+        fx.vx *= Math.exp(-1.4 * dt);
+        fx.spin = (fx.spin || 0) + (fx.spinRate || 0) * dt;
+      }
+      if (fx.kind === "thorn") {
+        fx.grow = Math.min(1, (fx.grow || 0) + dt * 3.6);
+      }
+    }
+    S.sigFx = S.sigFx.filter((fx) => fx.life > 0);
+  }
+
+  function drawSignatureFx(t) {
+    if (!S.sigFx.length) return;
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    for (const fx of S.sigFx) {
+      const p = clamp(1 - fx.life / fx.maxLife, 0, 1);
+      const fade = fx.kind === "scar" ? 1 - p * p : 1 - p;
+      switch (fx.kind) {
+        case "scar": {
+          const len = fx.length * (0.72 + p * 0.28);
+          ctx.save();
+          ctx.translate(fx.x, fx.y);
+          ctx.rotate(fx.angle);
+          const grad = ctx.createLinearGradient(-len / 2, 0, len / 2, 0);
+          grad.addColorStop(0, `rgba(${fx.rgb}, 0)`);
+          grad.addColorStop(0.34, `rgba(${fx.rgb}, ${0.85 * fade})`);
+          grad.addColorStop(0.62, `rgba(255, 255, 255, ${0.95 * fade})`);
+          grad.addColorStop(1, `rgba(${fx.rgb}, 0)`);
+          ctx.fillStyle = grad;
+          const w = fx.width * (1 - p * 0.55);
+          ctx.beginPath();
+          ctx.moveTo(-len / 2, -w * 0.5);
+          ctx.lineTo(len / 2, 0);
+          ctx.lineTo(-len / 2, w * 0.5);
+          ctx.closePath();
+          ctx.fill();
+          // Torn edge lines riding the scar.
+          ctx.strokeStyle = `rgba(255, 236, 226, ${0.7 * fade})`;
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          ctx.moveTo(-len / 2, -w * 0.16);
+          ctx.lineTo(len / 2, -w * 0.04);
+          ctx.stroke();
+          ctx.restore();
+          break;
+        }
+        case "vortex": {
+          const radius = fx.radius * (1 - p * 0.72);
+          ctx.save();
+          ctx.translate(fx.x, fx.y);
+          ctx.rotate(fx.angle + fx.age * 5.2);
+          ctx.strokeStyle = `rgba(${fx.rgb}, ${0.62 * fade})`;
+          ctx.lineWidth = 1.6;
+          for (let arm = 0; arm < 3; arm += 1) {
+            ctx.beginPath();
+            for (let s = 0; s <= 22; s += 1) {
+              const k = s / 22;
+              const rad = radius * (0.24 + k * 0.76);
+              const a = arm * (TAU / 3) + k * 3.4 + fx.seed;
+              const px = Math.cos(a) * rad;
+              const py = Math.sin(a) * rad;
+              if (s === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            }
+            ctx.stroke();
+          }
+          ctx.fillStyle = `rgba(255, 255, 255, ${0.5 * fade})`;
+          ctx.beginPath();
+          ctx.arc(0, 0, radius * 0.16, 0, TAU);
+          ctx.fill();
+          ctx.restore();
+          break;
+        }
+        case "repel": {
+          const radius = fx.radius * (0.3 + p * 1.5);
+          ctx.save();
+          ctx.translate(fx.x, fx.y);
+          ctx.strokeStyle = `rgba(${fx.rgb}, ${0.85 * fade})`;
+          ctx.lineWidth = 3.4 * (1 - p) + 0.6;
+          ctx.beginPath();
+          ctx.arc(0, 0, radius, 0, TAU);
+          ctx.stroke();
+          ctx.strokeStyle = `rgba(255, 255, 255, ${0.7 * fade})`;
+          ctx.lineWidth = 1.4 * (1 - p) + 0.3;
+          for (let i = 0; i < 14; i += 1) {
+            const a = (i / 14) * TAU + fx.seed;
+            const r0 = radius * 0.94;
+            const r1 = radius * (1.16 + (i % 3) * 0.07);
+            ctx.beginPath();
+            ctx.moveTo(Math.cos(a) * r0, Math.sin(a) * r0);
+            ctx.lineTo(Math.cos(a) * r1, Math.sin(a) * r1);
+            ctx.stroke();
+          }
+          ctx.restore();
+          break;
+        }
+        case "warp": {
+          ctx.save();
+          ctx.translate(fx.x, fx.y);
+          for (let i = 0; i < 4; i += 1) {
+            const k = (p + i * 0.25) % 1;
+            const radius = fx.radius * k;
+            ctx.strokeStyle = `rgba(${fx.rgb}, ${0.55 * (1 - k) * fade})`;
+            ctx.lineWidth = 2.2 * (1 - k) + 0.4;
+            ctx.beginPath();
+            ctx.ellipse(0, 0, radius, radius * 0.42, fx.angle, 0, TAU);
+            ctx.stroke();
+          }
+          ctx.fillStyle = `rgba(255, 245, 255, ${0.6 * fade})`;
+          ctx.beginPath();
+          ctx.arc(0, 0, fx.radius * 0.14, 0, TAU);
+          ctx.fill();
+          ctx.restore();
+          break;
+        }
+        case "arc": {
+          ctx.save();
+          ctx.translate(fx.x, fx.y);
+          ctx.rotate(fx.angle);
+          const span = fx.span;
+          const sweep = p * span;
+          const grad = ctx.createLinearGradient(-fx.radius, 0, fx.radius, 0);
+          grad.addColorStop(0, "rgba(111, 155, 255, 0)");
+          grad.addColorStop(0.45, `rgba(200, 224, 255, ${0.85 * fade})`);
+          grad.addColorStop(0.72, `rgba(255, 224, 138, ${0.95 * fade})`);
+          grad.addColorStop(1, "rgba(255, 255, 255, 0)");
+          ctx.strokeStyle = grad;
+          ctx.lineWidth = 7 * (1 - p) + 1;
+          ctx.beginPath();
+          ctx.arc(0, 0, fx.radius, -span / 2 + sweep * 0.4, -span / 2 + sweep);
+          ctx.stroke();
+          ctx.restore();
+          break;
+        }
+        case "petal": {
+          ctx.save();
+          ctx.translate(fx.x, fx.y);
+          ctx.rotate(fx.spin || 0);
+          ctx.fillStyle = `rgba(255, 106, 150, ${0.8 * fade})`;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, fx.size, fx.size * 0.42, 0, 0, TAU);
+          ctx.fill();
+          ctx.fillStyle = `rgba(199, 123, 255, ${0.5 * fade})`;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, fx.size * 0.5, fx.size * 0.2, 0, 0, TAU);
+          ctx.fill();
+          ctx.restore();
+          break;
+        }
+        case "thorn": {
+          ctx.save();
+          ctx.translate(fx.x, fx.y);
+          ctx.strokeStyle = `rgba(120, 240, 160, ${0.8 * fade})`;
+          ctx.lineWidth = 2;
+          const g = fx.grow || 0;
+          for (let i = 0; i < 7; i += 1) {
+            const a = (i / 7) * TAU + fx.seed;
+            const len = fx.radius * g * (0.6 + ((i * 37) % 40) / 100);
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.quadraticCurveTo(
+              Math.cos(a + 0.5) * len * 0.5,
+              Math.sin(a + 0.5) * len * 0.5,
+              Math.cos(a) * len,
+              Math.sin(a) * len,
+            );
+            ctx.stroke();
+          }
+          ctx.restore();
+          break;
+        }
+        case "hex": {
+          ctx.save();
+          ctx.translate(fx.x, fx.y);
+          ctx.rotate(fx.angle + fx.age * 0.8);
+          ctx.strokeStyle = `rgba(226, 240, 255, ${0.7 * fade})`;
+          ctx.lineWidth = 1.4;
+          for (let ring = 0; ring < 2; ring += 1) {
+            const rad = fx.radius * (1 + ring * 0.22);
+            ctx.beginPath();
+            for (let i = 0; i <= 6; i += 1) {
+              const a = (i / 6) * TAU;
+              const px = Math.cos(a) * rad;
+              const py = Math.sin(a) * rad;
+              if (i === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            }
+            ctx.stroke();
+          }
+          ctx.restore();
+          break;
+        }
+        case "quake": {
+          const radius = fx.radius * (0.2 + p * 1.2);
+          ctx.save();
+          ctx.translate(fx.x, fx.y);
+          ctx.strokeStyle = `rgba(255, 214, 128, ${0.8 * fade})`;
+          ctx.lineWidth = 4 * (1 - p) + 0.6;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, radius, radius * 0.34, 0, 0, TAU);
+          ctx.stroke();
+          ctx.restore();
+          break;
+        }
+        case "debris": {
+          ctx.save();
+          ctx.translate(fx.x, fx.y);
+          ctx.rotate(fx.spin || 0);
+          ctx.fillStyle = `rgba(255, 226, 170, ${0.85 * fade})`;
+          ctx.fillRect(-fx.size * 0.5, -fx.size * 0.5, fx.size, fx.size * 1.5);
+          ctx.restore();
+          break;
+        }
+        case "afterimage": {
+          ctx.save();
+          ctx.translate(fx.x, fx.y);
+          ctx.rotate(fx.angle);
+          const alpha = (1 - p) * 0.55;
+          ctx.fillStyle = `rgba(150, 255, 102, ${alpha})`;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, fx.radius, fx.radius * 0.82, 0, 0, TAU);
+          ctx.fill();
+          ctx.strokeStyle = `rgba(255, 255, 255, ${alpha * 0.8})`;
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+          ctx.restore();
+          break;
+        }
+        default:
+          break;
+      }
+    }
+    ctx.restore();
+  }
+
   function spawnCelebration(fighter) {
     const angle = rand(-Math.PI, 0);
     const radial = fighter.r + rand(4, 20) * view.scale;
@@ -10041,6 +10617,11 @@
 
     for (const f of floaters) {
       f.life -= dt;
+      // Damage numbers arc out sideways and fall back, instead of floating straight up.
+      if (f.gravity) {
+        f.vy += f.gravity * dt;
+        f.x += (f.vx || 0) * dt;
+      }
       f.y += f.vy * dt;
       f.vy *= Math.exp(-1.8 * dt);
     }
@@ -10072,6 +10653,22 @@
     if (S.shake > 0) {
       S.shake = Math.max(0, S.shake - dt * 33);
     }
+    if (S.shakeDirStrength > 0) {
+      S.shakeDirStrength = Math.max(0, S.shakeDirStrength - dt * 46);
+      if (S.shakeDirStrength <= 0) {
+        S.shakeDirStrength = 0;
+        S.shakeDirX = 0;
+        S.shakeDirY = 0;
+      }
+    }
+    if (S.slowmo > 0) {
+      S.slowmo = Math.max(0, S.slowmo - dt);
+      if (S.slowmo <= 0) S.slowmoScale = 1;
+    }
+    if (S.impactFrame > 0) {
+      S.impactFrame = Math.max(0, S.impactFrame - dt * 9);
+    }
+    updateSignatureFx(dt);
   }
 
   function updateFighterTrails(dt) {
@@ -11458,6 +12055,15 @@
     ctx.scale(1 + stretch, 1 - stretch * 0.55);
     ctx.rotate(-velocityAngle);
 
+    // Hit squash: the orb compresses along the incoming hit and bulges across it.
+    const squash = fighter.squash || 0;
+    if (squash > 0.001) {
+      const squashAngle = fighter.squashAngle || 0;
+      ctx.rotate(squashAngle);
+      ctx.scale(1 - squash * 0.5, 1 + squash * 0.36);
+      ctx.rotate(-squashAngle);
+    }
+
     const body = ctx.createRadialGradient(-r * 0.34, -r * 0.38, r * 0.04, 0, 0, r * 1.05);
     body.addColorStop(0, palette.light);
     body.addColorStop(0.15, palette.hot);
@@ -12004,7 +12610,10 @@
     ctx.save();
     const shakeX = S.shake > 0.1 && !S.paused ? rand(-S.shake, S.shake) * 0.55 : 0;
     const shakeY = S.shake > 0.1 && !S.paused ? rand(-S.shake, S.shake) * 0.4 : 0;
-    ctx.translate(view.w / 2 + shakeX, view.h / 2 + shakeY);
+    // Directional kick: the camera is shoved along the hit vector, not just jittered.
+    const kickX = S.shakeDirStrength * S.shakeDirX;
+    const kickY = S.shakeDirStrength * S.shakeDirY;
+    ctx.translate(view.w / 2 + shakeX + kickX, view.h / 2 + shakeY + kickY);
     ctx.translate(-camera.x, -camera.y);
 
     if (S.mode === "horde") {
@@ -12057,6 +12666,7 @@
       }
       drawSlashes();
       drawBolts();
+      drawSignatureFx(t);
       drawRings();
       drawParticles();
       drawFloaters();
@@ -12133,7 +12743,11 @@
         updateEffects(rawDt);
         updateFighterTrails(rawDt);
       } else if (S.hitStop > 0) {
-        S.hitStop = Math.max(0, S.hitStop - rawDt);
+        // Anime-style hitstop: the frame holds, then releases in a hard snap.
+        const ratio = S.hitStopPeak > 0 ? S.hitStop / S.hitStopPeak : 0;
+        const rate = ratio > 0.5 ? 0.42 : 2.6;
+        S.hitStop = Math.max(0, S.hitStop - rawDt * rate);
+        if (S.hitStop <= 0) S.hitStopPeak = 0;
         simAccumulator = 0;
       } else if (S.phase === "result") {
         const dt = rawDt * S.speed;
@@ -12142,7 +12756,11 @@
         updateEffects(dt);
         updateFighterTrails(dt);
       } else {
-        simAccumulator = Math.min(simAccumulator + rawDt * S.speed, FIXED_STEP * 8);
+        const slowScale = S.slowmo > 0 ? S.slowmoScale : 1;
+        simAccumulator = Math.min(
+          simAccumulator + rawDt * S.speed * slowScale,
+          FIXED_STEP * 8,
+        );
         while (simAccumulator >= FIXED_STEP) {
           S.time += FIXED_STEP;
           if (S.phase === "countdown") {
@@ -12161,10 +12779,22 @@
     render(S.time);
     if (vfx && vfx.enabled) {
       const impact = clamp((S.shake || 0) / 22 + (S.screenFlash || 0) * 0.7 + (S.hitStop || 0) * 1.8, 0, 1);
+      // Fast movement blurs outward from the focus point; heavy impacts drain
+      // the colour for a single beat and push the god rays forward.
+      const blur = clamp(((S.shake || 0) - 7) / 30, 0, 1);
+      const rays = clamp((S.screenFlash || 0) * 1.2 + ((S.shake || 0) - 10) / 34, 0, 1);
+      const streak = clamp((S.screenFlash || 0) * 0.9, 0, 1);
+      const speedLines = clamp(((S.shake || 0) - 11) / 26, 0, 1);
+      const desat = clamp((S.hitStop || 0) * 3.2, 0, 0.7);
       vfx.render({
         time: S.time,
         impact,
         bloom: 0.58 + Math.min(0.3, (S.screenFlash || 0) * 1.4),
+        radialBlur: blur * 0.55,
+        rays,
+        streak,
+        speedLines,
+        desat,
         camera,
         view,
         shake: S.shake || 0,

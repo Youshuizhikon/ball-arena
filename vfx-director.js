@@ -111,6 +111,9 @@
       } else if (ability === "acheron.ultimate" && target) {
         if (this.particles) this.particles.petals(target.x, target.y, 42);
       } else if (ability === "domain.open" && caster) {
+        if (this.pixi) {
+          this.pixi.domainOverture(caster.charId, caster.palette.rgb);
+        }
         if (this.particles) {
           this.particles.burst(
             caster.x,
@@ -120,6 +123,10 @@
             260 * (event.scale || 1),
             { radius: caster.r * 1.3, size: 1.1, gravity: 20 * (event.scale || 1) },
           );
+        }
+      } else if (ability === "blackFlash" && caster) {
+        if (this.pixi) {
+          this.pixi.blackFlashOverture(caster.palette.rgb);
         }
       }
     }

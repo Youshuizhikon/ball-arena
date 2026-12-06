@@ -579,12 +579,38 @@ body.modal-open {
 }
 
 .hp-fill {
+  position: relative;
+  z-index: 1;
   width: 100%;
   height: 100%;
   border-radius: inherit;
   background: linear-gradient(90deg, rgba(var(--fighter-rgb), 0.42), var(--fighter-accent) 54%, var(--fighter-hot));
   box-shadow: 0 0 12px rgba(var(--fighter-rgb), 0.42);
   transition: width 220ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+/* Trailing "ghost" bar: shows the health that was just lost and drains away. */
+.hp-ghost {
+  position: absolute;
+  z-index: 0;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, rgba(255, 236, 236, 0.9), rgba(255, 190, 190, 0.72));
+  box-shadow: 0 0 10px rgba(255, 176, 176, 0.45);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.fighter-panel--blue .hp-ghost {
+  left: auto;
+  right: 0;
+}
+
+.hp-shell.is-hurt .hp-ghost {
+  opacity: 0.9;
 }
 
 .fighter-panel--blue .hp-fill {

@@ -60,6 +60,11 @@
   uniform float uTime;
   uniform float uImpact;
   uniform float uBloomStrength;
+  uniform float uRadialBlur;
+  uniform float uRays;
+  uniform float uStreak;
+  uniform float uSpeedLines;
+  uniform float uDesat;
   in vec2 vUv;
   out vec4 outColor;
 
@@ -67,33 +72,101 @@
     return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
   }
 
+  // Scene sample with chromatic separation and optional radial motion blur.
+  vec3 sampleScene(vec2 uv, vec2 center, float blur, float aberration) {
+    if (blur < 0.001) {
+      vec3 c;
+      c.r = texture(uScene, uv + center * aberration).r;
+      c.g = texture(uScene, uv).g;
+      c.b = texture(uScene, uv - center * aberration).b;
+      return c;
+    }
+    vec3 sum = vec3(0.0);
+    float total = 0.0;
+    for (int i = 0; i < 8; i++) {
+      float f = float(i) / 7.0;
+      float w = 1.0 - f * 0.7;
+      vec2 o = uv - center * f * blur * 0.17;
+      vec3 c;
+      c.r = texture(uScene, o + center * aberration).r;
+      c.g = texture(uScene, o).g;
+      c.b = texture(uScene, o - center * aberration).b;
+      sum += c * w;
+      total += w;
+    }
+    return sum / total;
+  }
+
   void main() {
     vec2 uv = vUv;
     vec2 center = uv - 0.5;
     float radial = length(center);
     float impact = clamp(uImpact, 0.0, 1.0);
+    float blur = clamp(uRadialBlur, 0.0, 1.0);
 
     // A short radial shockwave, used only when a heavy hit lands.
     uv += center * sin(radial * 18.0 - uTime * 9.0) * 0.0022 * impact;
 
-    float aberration = 0.00055 + impact * 0.0028;
-    vec3 scene;
-    scene.r = texture(uScene, uv + center * aberration).r;
-    scene.g = texture(uScene, uv).g;
-    scene.b = texture(uScene, uv - center * aberration).b;
+    // Chromatic separation grows with blur and impact.
+    float aberration = 0.00055 + impact * 0.0028 + blur * 0.0042;
+    vec3 scene = sampleScene(uv, center, blur, aberration);
 
     vec3 bloom = texture(uBloom, uv).rgb;
+
+    // God rays: light shafts pulled inward from the bright bloom field.
+    float rays = clamp(uRays, 0.0, 1.0);
+    if (rays > 0.001) {
+      vec3 acc = vec3(0.0);
+      float total = 0.0;
+      for (int i = 1; i <= 10; i++) {
+        float f = float(i) / 10.0;
+        float w = 1.0 - f * 0.8;
+        acc += texture(uBloom, uv - center * f * 0.5).rgb * w;
+        total += w;
+      }
+      bloom += acc / total * rays * 1.6;
+    }
+
+    // Anamorphic streak: the bloom field smeared horizontally.
+    float streak = clamp(uStreak, 0.0, 1.0);
+    if (streak > 0.001) {
+      vec3 acc = vec3(0.0);
+      for (int i = 1; i <= 6; i++) {
+        float f = float(i) / 6.0;
+        acc += texture(uBloom, uv + vec2(f * 0.07, 0.0)).rgb * (1.0 - f);
+      }
+      bloom += acc * streak * 0.9;
+    }
+
     vec3 color = scene + bloom * uBloomStrength;
 
     // Gentle color separation and contrast so the bloom does not wash out.
     color = pow(max(color, vec3(0.0)), vec3(0.96));
-    color = (color - 0.5) * 1.035 + 0.5;
+    color = (color - 0.5) * 1.055 + 0.5;
+
+    // Anime speed lines racing out of the focus point.
+    float speed = clamp(uSpeedLines, 0.0, 1.0);
+    if (speed > 0.001) {
+      float aspect = uResolution.x / max(1.0, uResolution.y);
+      float a = atan(center.y, center.x);
+      float band = hash(vec2(floor(a * 54.0 * aspect), floor(uTime * 14.0)));
+      float mask = smoothstep(0.88, 1.0, band) * smoothstep(0.28, 0.72, radial);
+      color += vec3(mask * speed * 0.2);
+    }
 
     float vig = 1.0 - smoothstep(0.34, 0.84, radial);
     color *= mix(1.0, vig, 0.2);
 
     float grain = hash(floor(gl_FragCoord.xy * 0.75) + floor(uTime * 24.0)) - 0.5;
     color += grain * (0.012 + impact * 0.008);
+
+    // Impact frame: the picture drains of colour for a single hard beat.
+    float desat = clamp(uDesat, 0.0, 1.0);
+    if (desat > 0.001) {
+      float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+      color = mix(color, vec3(luma), desat * 0.55);
+      color += vec3(desat * 0.05);
+    }
 
     outColor = vec4(max(color, vec3(0.0)), 1.0);
   }`;
@@ -286,6 +359,11 @@
       const time = Number(options.time) || 0;
       const impact = Math.min(1, Math.max(0, Number(options.impact) || 0));
       const bloom = Math.min(1.2, Math.max(0, Number(options.bloom) || 0.62));
+      const radialBlur = Math.min(1, Math.max(0, Number(options.radialBlur) || 0));
+      const rays = Math.min(1, Math.max(0, Number(options.rays) || 0));
+      const streak = Math.min(1, Math.max(0, Number(options.streak) || 0));
+      const speedLines = Math.min(1, Math.max(0, Number(options.speedLines) || 0));
+      const desat = Math.min(1, Math.max(0, Number(options.desat) || 0));
       const targets = this.targets;
 
       gl.disable(gl.BLEND);
@@ -334,6 +412,11 @@
       gl.uniform1f(this.programs.composite.uniforms.uTime, time);
       gl.uniform1f(this.programs.composite.uniforms.uImpact, impact);
       gl.uniform1f(this.programs.composite.uniforms.uBloomStrength, bloom);
+      gl.uniform1f(this.programs.composite.uniforms.uRadialBlur, radialBlur);
+      gl.uniform1f(this.programs.composite.uniforms.uRays, rays);
+      gl.uniform1f(this.programs.composite.uniforms.uStreak, streak);
+      gl.uniform1f(this.programs.composite.uniforms.uSpeedLines, speedLines);
+      gl.uniform1f(this.programs.composite.uniforms.uDesat, desat);
       this.bindTarget(null);
       gl.clear(gl.COLOR_BUFFER_BIT);
       this.draw();

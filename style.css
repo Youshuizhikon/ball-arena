@@ -6081,3 +6081,120 @@ body.is-training .auto-badge .live-dot {
 .training-skill--lock:hover {
   box-shadow: 0 0 16px rgba(140, 200, 255, 0.16);
 }
+
+/* ---------------------------------------------------------------------------
+   PvE in-arena skill readiness HUD (top-right of the stage)
+   --------------------------------------------------------------------------- */
+.pve-skill-hud {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 18;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 148px;
+  padding: 8px 10px;
+  border: 1px solid rgba(156, 181, 221, 0.16);
+  border-radius: 10px;
+  background: linear-gradient(180deg, rgba(10, 15, 27, 0.86), rgba(6, 10, 20, 0.78));
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+  font-family: var(--font-display);
+}
+
+.pve-skill-hud[hidden] {
+  display: none;
+}
+
+.pve-skill-hud-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 5px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid rgba(156, 181, 221, 0.12);
+  color: #6b7a94;
+  font-size: 7.5px;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+}
+
+.pve-skill-hud-head strong {
+  color: var(--accent-hot, #ffb267);
+  font-size: 8.5px;
+  letter-spacing: 0.14em;
+}
+
+.pve-skill-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #9aa8c2;
+  font-size: 9.5px;
+  line-height: 1.2;
+}
+
+.pve-skill-row kbd {
+  flex: 0 0 auto;
+  min-width: 30px;
+  padding: 1px 4px;
+  border: 1px solid rgba(156, 181, 221, 0.22);
+  border-radius: 4px;
+  background: rgba(8, 13, 24, 0.8);
+  color: #b8c6de;
+  font-family: var(--font-display);
+  font-size: 8px;
+  text-align: center;
+  letter-spacing: 0.04em;
+}
+
+.pve-skill-name {
+  flex: 1 1 auto;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pve-skill-state {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+  font-size: 8.5px;
+  letter-spacing: 0.03em;
+  color: #5d6a81;
+}
+
+.pve-skill-row.is-ready {
+  color: #eef5ff;
+}
+
+.pve-skill-row.is-ready kbd {
+  border-color: rgba(var(--accent-rgb, 255, 92, 103), 0.55);
+  color: #fff;
+  box-shadow: 0 0 10px rgba(var(--accent-rgb, 255, 92, 103), 0.35);
+}
+
+.pve-skill-row.is-ready .pve-skill-state {
+  color: var(--accent-hot, #ffb267);
+  text-shadow: 0 0 8px rgba(var(--accent-rgb, 255, 92, 103), 0.45);
+}
+
+.pve-skill-row.is-cooling .pve-skill-state {
+  color: #7d8aa2;
+}
+
+.pve-skill-row.is-locked {
+  opacity: 0.42;
+}
+
+.pve-skill-row.is-locked .pve-skill-state {
+  color: #8a6a6a;
+}
+
+@media (max-width: 900px) {
+  .pve-skill-hud {
+    display: none;
+  }
+}

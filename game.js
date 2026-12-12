@@ -47,6 +47,7 @@
     showcaseSub: document.getElementById("showcaseSub"),
     showcaseBtn: document.getElementById("showcaseBtn"),
     showcaseExitBtn: document.getElementById("showcaseExitBtn"),
+    pveSkillHud: document.getElementById("pveSkillHud"),
     redShieldChip: document.getElementById("redShieldChip"),
     blueShieldChip: document.getElementById("blueShieldChip"),
     redUltLabel: document.getElementById("redUltLabel"),
@@ -311,6 +312,39 @@
   const CHARACTER_ORDER = window.BallArena?.characterOrder || ["blaze", "frost", "archer", "volt", "umbra", "cyrene"];
   const CODEX_ORDER = window.BallArena?.codexOrder || [...CHARACTER_ORDER, "mahoraga", "chimera"];
   const TRAINING_ORDER = window.BallArena?.trainingOrder || [...CODEX_ORDER];
+
+  // Physical codes the game consumes while a play mode is active. The capture
+  // guard prevents the browser from scrolling or moving focus on these.
+  const GAME_KEY_CODES = new Set([
+    "KeyW",
+    "KeyA",
+    "KeyS",
+    "KeyD",
+    "ArrowUp",
+    "ArrowDown",
+    "ArrowLeft",
+    "ArrowRight",
+    "KeyJ",
+    "KeyF",
+    "KeyK",
+    "KeyL",
+    "KeyU",
+    "KeyH",
+    "KeyQ",
+    "KeyG",
+    "KeyR",
+    "ShiftLeft",
+    "ShiftRight",
+    "Tab",
+    "Space",
+  ]);
+
+  function isPlayMode() {
+    if (S.mode === "pve") return !!S.pve.active;
+    if (S.mode === "training") return !!S.training.active;
+    if (S.mode === "horde") return !!S.horde.active;
+    return false;
+  }
 
   function teamFighters(team) {
     const primary = team === "red" ? red : blue;
@@ -10221,6 +10255,7 @@
     cancelIncantation();
     S.pve.active = false;
     S.mode = "battle";
+    if (UI.pveSkillHud) UI.pveSkillHud.hidden = true;
     S.pve.keys.clear();
     S.pve.touchMove = { up: false, down: false, left: false, right: false };
     S.pve.mouse.set = false;
@@ -10416,6 +10451,8 @@
     for (const button of UI.pveSkillButtons) {
       const type = button.dataset.pveSkill;
       if (type === "guard") {
+        // Only characters that own a guard skill get the button.
+        button.hidden = !char.guard;
         const label = button.querySelector("strong");
         if (label) label.textContent = char.guard?.name || "格挡";
         const meta = button.querySelector("em");
@@ -10457,6 +10494,102 @@
       "domain",
       !domain || !me.meterReady || (me.domainCd || 0) > 0 || !!S.incantation,
     );
+    renderPveSkillHud(me, char);
+  }
+
+  /* In-arena readiness panel for the player's kit (top-right of the stage). */
+  function renderPveSkillHud(me, char) {
+    const hud = UI.pveSkillHud;
+    if (!hud) return;
+    if (!S.pve.active || !me || !char) {
+      hud.hidden = true;
+      return;
+    }
+    hud.hidden = false;
+
+    const meter = Math.floor(me.meter || 0);
+    const meterMax = me.meterMax || char.meter?.max || 100;
+    const rows = [];
+    const push = (key, name, state, kind) => rows.push({ key, name, state, kind });
+    const cdRow = (key, name, cd) =>
+      push(
+        key,
+        name,
+        cd > 0 ? `${cd.toFixed(1)}s` : "就绪",
+        cd > 0 ? "cooling" : "ready",
+      );
+
+    cdRow("J", char.attack?.name || "普攻", me.cooldown || 0);
+
+    if (char.id === "frost") cdRow("F", "苍", me.rangedCd || 0);
+    else cdRow("F", "近战", me.meleeCd || 0);
+
+    const tactic = char.tactical;
+    if (tactic) {
+      const cd = me.tacticCd || 0;
+      const cost = tactic.cost || 0;
+      if (cd > 0) push("K", tactic.name, `${cd.toFixed(1)}s`, "cooling");
+      else if (cost > 0 && meter < cost) push("K", tactic.name, `${meter}/${cost}`, "locked");
+      else push("K", tactic.name, "就绪", "ready");
+    }
+
+    const ultimate = char.ultimate;
+    if (ultimate) {
+      const threshold = ultimate.threshold || meterMax;
+      const charged = me.meterReady || meter >= threshold;
+      push(
+        "L",
+        ultimate.name,
+        charged ? "可用" : `${meter}/${threshold}`,
+        charged ? "ready" : "locked",
+      );
+    }
+
+    if (char.domain) {
+      const cd = me.domainCd || 0;
+      const charged = me.meterReady || meter >= meterMax;
+      if (cd > 0) push("U", char.domain.name, `${cd.toFixed(1)}s`, "cooling");
+      else push("U", char.domain.name, charged ? "可用" : "咒力未满", charged ? "ready" : "locked");
+    }
+
+    if (char.guard) cdRow("Q", char.guard.name, me.guardCd || 0);
+
+    cdRow("Shift", "闪避", me.dodgeCd || 0);
+
+    if (char.id === "frost") cdRow("H", "瞬移", me.teleportCd || 0);
+    else cdRow("H", "冲刺", me.pveDashCd || 0);
+
+    const locked = lockTarget && !lockTarget.dead;
+    push(
+      "Tab",
+      "锁定",
+      locked ? lockTarget.name : "未锁定",
+      locked ? "ready" : "cooling",
+    );
+
+    // Rebuild the skeleton only when the character changes, then patch state.
+    if (hud.dataset.sig !== char.id) {
+      hud.dataset.sig = char.id;
+      hud.innerHTML =
+        `<div class="pve-skill-hud-head"><span>SKILLS</span><strong>${escapeHtml(char.name)}</strong></div>` +
+        rows
+          .map(
+            (row) =>
+              `<div class="pve-skill-row"><kbd>${escapeHtml(row.key)}</kbd><span class="pve-skill-name">${escapeHtml(row.name)}</span><span class="pve-skill-state"></span></div>`,
+          )
+          .join("");
+    }
+
+    const nodes = hud.querySelectorAll(".pve-skill-row");
+    for (let i = 0; i < nodes.length; i += 1) {
+      const row = rows[i];
+      const node = nodes[i];
+      if (!row || !node) continue;
+      const className = `pve-skill-row is-${row.kind}`;
+      if (node.className !== className) node.className = className;
+      const stateEl = node.querySelector(".pve-skill-state");
+      if (stateEl && stateEl.textContent !== row.state) stateEl.textContent = row.state;
+    }
   }
 
   function pveTarget() {
@@ -11235,6 +11368,7 @@
       button.classList.toggle("is-casting", castLocked);
       button.classList.toggle("is-unavailable", unavailable(type));
       if (type === "guard") {
+        button.hidden = !char.guard;
         const label = button.querySelector("strong");
         if (label) label.textContent = char.guard?.name || "格挡";
         const meta = button.querySelector("em");
@@ -15052,6 +15186,35 @@
       button.addEventListener("click", () => setSpeed(Number(button.dataset.speed)));
     }
 
+    // Capture-phase guard: while a play mode is active the browser must never
+    // scroll, move focus, or activate a focused button on our keys. This runs
+    // before the game handlers and also covers key-repeat events, which the
+    // action handlers deliberately ignore.
+    window.addEventListener(
+      "keydown",
+      (event) => {
+        if (!isPlayMode()) return;
+        // Leave browser and OS shortcuts alone.
+        if (event.ctrlKey || event.metaKey || event.altKey) return;
+        if (!GAME_KEY_CODES.has(event.code)) return;
+        event.preventDefault();
+        // A focused control would otherwise swallow movement and act on Space.
+        const active = document.activeElement;
+        if (
+          active &&
+          active !== document.body &&
+          (active.tagName === "INPUT" ||
+            active.tagName === "SELECT" ||
+            active.tagName === "TEXTAREA" ||
+            active.tagName === "BUTTON" ||
+            active.isContentEditable)
+        ) {
+          active.blur();
+        }
+      },
+      { capture: true },
+    );
+
     window.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
         if (modalOpen) {
@@ -15102,6 +15265,9 @@
         }
         togglePause();
       } else if (event.key === "r" || event.key === "R") {
+        // R restarts the match in auto battle, but during PvE it must not wipe
+        // the player's run by accident.
+        if (S.mode === "pve" && S.pve.active) return;
         if (S.horde.active) restartHorde();
         else manualRestart();
       } else if (event.key === "1" || event.key === "2" || event.key === "3") {

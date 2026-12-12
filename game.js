@@ -683,7 +683,6 @@
     impactFrame: 0,
     impactFrameRgb: "255, 255, 255",
     sigFx: [],
-    zones: [],
     ubw: null,
     memoSprite: null,
     cyreneCosmos: null,
@@ -2100,7 +2099,6 @@
     floaters = [];
     echoes = [];
     bolts = [];
-    S.zones = [];
    S.memoSprite = null;
     S.cyreneCosmos = null;
     S.starArrows = [];
@@ -3619,17 +3617,18 @@
       if (me.cast) return false;
       const cost = me.char.tactical.cost || 3;
       if (me.meter < cost) return false;
-      const aimX = target.x;
-      const aimY = target.y;
       const started = startIncantation(
         me,
         me.char.tactical.chant || [me.char.tactical.name],
-        me.char.tactical.castTime || 0.7,
-        "结界",
+        me.char.tactical.castTime || 0.5,
+        "术式",
         () => {
           if (S.phase !== "battle" || me.dead) return;
-          castCyreneField(me, aimX, aimY);
-          showSkillToast(me.char, me.char.tactical.name, "结界");
+          // Re-acquire at the end of the cast so the bloom lands on the target.
+          const live = target && !target.dead ? target : enemyUnitsOf(me.team)[0];
+          if (!live) return;
+          castCyreneBloom(me, live);
+          showSkillToast(me.char, me.char.tactical.name, "术式");
         },
       );
       if (!started) return false;
@@ -6572,106 +6571,52 @@
      Cyrene — 追忆 / 乐土结界 / 忆灵
      ------------------------------------------------------------------ */
 
-  function castCyreneField(me, x, y) {
+  /* 霜花绽放 — Cyrene plants a bloom ON the target and it detonates at once,
+     so it cannot simply be walked out of like a ground field. */
+  function castCyreneBloom(me, target) {
+    if (!me || !target || target.dead) return;
     const scale = view.scale;
-    S.zones.push({
-      kind: "bloom",
-      x,
-      y,
-      r: 152 * scale,
-      life: 4,
-      maxLife: 4,
-      team: me.team,
-      owner: me,
-      pulse: 0,
-      tick: 0.18,
-      hits: 0,
-    });
-    spawnRing(x, y, 12 * scale, 152 * scale, 0.5, "199, 155, 255", 2.4);
-    spawnRing(x, y, 6 * scale, 92 * scale, 0.42, "255, 179, 224", 1.6);
-    spawnSignatureFx("cyrene", x, y, 0, { kind: "bloom", radius: 152 });
-    bus.emit("ability:cast", { ability: "cyrene.field", caster: me, x, y });
-    S.screenFlash = Math.max(S.screenFlash, 0.1);
+    const x = target.x;
+    const y = target.y;
+    const radius = 150 * scale;
+
+    spawnRing(x, y, 6 * scale, radius, 0.42, "199, 155, 255", 2.6);
+    spawnRing(x, y, 4 * scale, radius * 0.6, 0.3, "255, 179, 224", 1.6);
+    spawnSignatureFx("cyrene", x, y, 0, { kind: "bloom", radius });
+
+    // Ice spikes bursting out of the ground around the bloom.
+    for (let i = 0; i < 10; i += 1) {
+      const a = (i / 10) * TAU + rand(-0.12, 0.12);
+      pushSignatureFx({
+        kind: "pierce",
+        x: x + Math.cos(a) * radius * 0.46,
+        y: y + Math.sin(a) * radius * 0.46,
+        angle: a,
+        length: rand(48, 108) * scale,
+        width: rand(5, 9) * scale,
+        rgb: i % 2 === 0 ? "199, 155, 255" : "159, 224, 255",
+        life: 0.34,
+        maxLife: 0.34,
+      });
+    }
+    spawnBurst(x, y, me.palette, 22, 260);
+
+    let hits = 0;
+    for (const victim of enemyUnitsOf(me.team)) {
+      if (!victim || victim.dead) continue;
+      if (Math.hypot(victim.x - x, victim.y - y) > radius) continue;
+      const angle = Math.atan2(victim.y - y, victim.x - x);
+      if (!damageFighter(victim, 26, angle, "technique", me)) continue;
+      hits += 1;
+      if (victim.dead) continue;
+      victim.slowTimer = Math.max(victim.slowTimer || 0, 0.9);
+      victim.slowFactor = 0.55;
+    }
+
+    S.screenFlash = Math.max(S.screenFlash, 0.12);
     S.screenFlashRgb = "199, 155, 255";
-    S.shake = Math.max(S.shake, 3.4);
-  }
-
-  function updateZones(dt) {
-    if (!S.zones.length) return;
-    for (const zone of S.zones) {
-      zone.life -= dt;
-      zone.pulse += dt * 2.2;
-      // Bloom fields pulse damage into every enemy standing inside.
-      if (zone.kind === "bloom" && zone.life > 0) {
-        zone.tick -= dt;
-        if (zone.tick <= 0) {
-          zone.tick = 0.55;
-          zone.hits += 1;
-          const victims = enemyUnitsOf(zone.team);
-          for (const victim of victims) {
-            if (!victim || victim.dead) continue;
-            if (Math.hypot(victim.x - zone.x, victim.y - zone.y) > zone.r) continue;
-            const angle = Math.atan2(victim.y - zone.y, victim.x - zone.x);
-            damageFighter(victim, 9, angle, "technique", zone.owner);
-          }
-          spawnRing(zone.x, zone.y, zone.r * 0.2, zone.r * 0.9, 0.34, "255, 196, 236", 1.6);
-        }
-      }
-    }
-    S.zones = S.zones.filter((zone) => zone.life > 0);
-  }
-
-  function drawZones(t) {
-    if (!S.zones.length) return;
-    ctx.save();
-    for (const zone of S.zones) {
-      const fade = clamp(Math.min(zone.life / 0.5, (zone.maxLife - zone.life) / 0.28), 0, 1);
-      const r = zone.r;
-      ctx.globalCompositeOperation = "lighter";
-      const fill = ctx.createRadialGradient(zone.x, zone.y, r * 0.1, zone.x, zone.y, r);
-      fill.addColorStop(0, `rgba(255, 179, 224, ${0.1 * fade})`);
-      fill.addColorStop(0.6, `rgba(199, 155, 255, ${0.07 * fade})`);
-      fill.addColorStop(1, "rgba(159, 224, 255, 0)");
-      ctx.fillStyle = fill;
-      ctx.beginPath();
-      ctx.arc(zone.x, zone.y, r, 0, TAU);
-      ctx.fill();
-
-      ctx.strokeStyle = `rgba(255, 196, 236, ${0.55 * fade})`;
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.arc(zone.x, zone.y, r * (0.97 + Math.sin(zone.pulse) * 0.012), 0, TAU);
-      ctx.stroke();
-
-      // Rotating rune ticks on the boundary.
-      ctx.save();
-      ctx.translate(zone.x, zone.y);
-      ctx.rotate(zone.pulse * 0.5);
-      ctx.strokeStyle = `rgba(199, 155, 255, ${0.5 * fade})`;
-      ctx.lineWidth = 1.2;
-      for (let i = 0; i < 16; i += 1) {
-        const a = (i / 16) * TAU;
-        const long = i % 4 === 0;
-        ctx.beginPath();
-        ctx.moveTo(Math.cos(a) * r * 0.985, Math.sin(a) * r * 0.985);
-        ctx.lineTo(Math.cos(a) * r * (long ? 0.9 : 0.95), Math.sin(a) * r * (long ? 0.9 : 0.95));
-        ctx.stroke();
-      }
-      ctx.restore();
-
-      // Floating petals inside the field.
-      for (let i = 0; i < 7; i += 1) {
-        const a = (i / 7) * TAU + zone.pulse * (0.7 + i * 0.11);
-        const rr = r * (0.35 + ((i * 29) % 55) / 100);
-        const px = zone.x + Math.cos(a) * rr;
-        const py = zone.y + Math.sin(a) * rr * 0.86;
-        ctx.fillStyle = `rgba(255, 179, 224, ${0.5 * fade})`;
-        ctx.beginPath();
-        ctx.ellipse(px, py, 3.2 * view.scale, 1.5 * view.scale, a, 0, TAU);
-        ctx.fill();
-      }
-    }
-    ctx.restore();
+    S.shake = Math.max(S.shake, hits ? 8 : 3.4);
+    bus.emit("ability:cast", { ability: "cyrene.field", caster: me, x, y });
   }
 
   function castCyreneUltimate(attacker, target) {
@@ -6763,28 +6708,65 @@
         arrow.done = true;
         const ix = hitTarget ? target.x : arrow.x;
         const iy = hitTarget ? target.y : arrow.y;
-        spawnRing(ix, iy, 4 * scale, 92 * scale, 0.36, "214, 190, 255", 2);
-        spawnRing(ix, iy, 3 * scale, 52 * scale, 0.28, "255, 255, 255", 1.4);
-        spawnBurst(ix, iy, { light: "#f2ecff", hot: "#c9a8ff", color: "#8a5cff", rgb: "138, 92, 255" }, 12, 240);
-        // A short outward fan of light streaks, not a beam.
-        for (let i = 0; i < 4; i += 1) {
-          slashes.push({
-            x: ix,
-            y: iy,
-            angle: arrow.angle + Math.PI + (i - 1.5) * 0.5,
-            radius: rand(46, 96) * scale,
-            life: 0.24,
-            maxLife: 0.24,
-            rgb: "198, 168, 255",
-            color: "#e9dcff",
-            hot: "#ffffff",
+        const dir = arrow.angle;
+
+        // An arrow makes a hole, not a shockwave: a tiny puncture flare plus a
+        // streak that carries on through the target.
+        spawnRing(ix, iy, 1.5 * scale, 24 * scale, 0.13, "255, 255, 255", 2.2);
+        pushSignatureFx({
+          kind: "pierce",
+          x: ix,
+          y: iy,
+          angle: dir,
+          length: rand(90, 150) * scale,
+          width: rand(6, 10) * scale,
+          rgb: "214, 190, 255",
+          life: 0.2,
+          maxLife: 0.2,
+        });
+
+        // Fletching shards kicked backwards in a narrow cone.
+        for (let i = 0; i < 9; i += 1) {
+          const a = dir + Math.PI + rand(-0.4, 0.4);
+          const speed = rand(130, 330) * scale;
+          particles.push({
+            x: ix + rand(-3, 3) * scale,
+            y: iy + rand(-3, 3) * scale,
+            vx: Math.cos(a) * speed,
+            vy: Math.sin(a) * speed,
+            life: rand(0.16, 0.34),
+            maxLife: 0.34,
+            size: rand(0.7, 1.9) * scale,
+            color: i % 3 === 0 ? "#ffffff" : i % 2 === 0 ? "#c9a8ff" : "#9fd8ff",
+            drag: 3.4,
+            gravity: 40,
+            shape: "shard",
           });
         }
+        // A few motes where the head punched through.
+        for (let i = 0; i < 4; i += 1) {
+          const a = dir + rand(-0.2, 0.2);
+          const speed = rand(150, 320) * scale;
+          particles.push({
+            x: ix,
+            y: iy,
+            vx: Math.cos(a) * speed,
+            vy: Math.sin(a) * speed,
+            life: rand(0.12, 0.26),
+            maxLife: 0.26,
+            size: rand(0.6, 1.4) * scale,
+            color: "#f2ecff",
+            drag: 3.8,
+            gravity: 24,
+            shape: "spark",
+          });
+        }
+
         if (hitTarget) {
           const angle = Math.atan2(target.y - arrow.y, target.x - arrow.x);
           damageFighter(target, arrow.damage, angle, "ultimate", arrow.owner);
         }
-        S.shake = Math.max(S.shake, 4);
+        S.shake = Math.max(S.shake, 3.4);
       }
     }
     S.starArrows = S.starArrows.filter((arrow) => !arrow.done && arrow.life > 0);
@@ -8514,7 +8496,6 @@
     floaters = [];
     echoes = [];
     bolts = [];
-    S.zones = [];
    S.memoSprite = null;
     S.cyreneCosmos = null;
     S.starArrows = [];
@@ -9208,7 +9189,8 @@
     } else if (red.charId === "archer") {
       fireHoundArrow(red, aimTarget);
     } else if (red.charId === "cyrene") {
-      castCyreneField(red, aim.x, aim.y);
+      const mob = hordeNearestMob(420 * scale, red) || aimTarget;
+      castCyreneBloom(red, mob);
     }
     S.horde.cooldowns.tactical = 1.6;
     showSkillToast(red.char, red.char.tactical.name, "战术");
@@ -9596,7 +9578,6 @@
     floaters = [];
     echoes = [];
     bolts = [];
-    S.zones = [];
    S.memoSprite = null;
     S.cyreneCosmos = null;
     S.starArrows = [];
@@ -10161,7 +10142,7 @@
     } else if (char.id === "archer") {
       fireHoundArrow(me, blue);
     } else if (char.id === "cyrene") {
-      castCyreneField(me, blue.x, blue.y);
+      castCyreneBloom(me, blue);
     }
 
     if (!free) me.tacticCd = tactic.cooldown;
@@ -12093,6 +12074,28 @@
           ctx.restore();
           break;
         }
+        case "pierce": {
+          // A straight tapered streak: penetration, spike, or a blade trail.
+          const grow = clamp(p / 0.35, 0, 1);
+          const len = fx.length * (0.35 + grow * 0.9);
+          ctx.save();
+          ctx.translate(fx.x, fx.y);
+          ctx.rotate(fx.angle);
+          const grad = ctx.createLinearGradient(-len * 0.5, 0, len * 0.5, 0);
+          grad.addColorStop(0, `rgba(${fx.rgb}, 0)`);
+          grad.addColorStop(0.42, `rgba(${fx.rgb}, ${0.8 * fade})`);
+          grad.addColorStop(0.64, `rgba(255, 255, 255, ${0.95 * fade})`);
+          grad.addColorStop(1, `rgba(${fx.rgb}, 0)`);
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.moveTo(-len * 0.5, -fx.width * 0.5);
+          ctx.lineTo(len * 0.5, 0);
+          ctx.lineTo(-len * 0.5, fx.width * 0.5);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+          break;
+        }
         case "blade": {
           // A projected sword falling point-first into the ground.
           const fall = clamp(p / 0.55, 0, 1);
@@ -12377,7 +12380,6 @@
       S.impactFrame = Math.max(0, S.impactFrame - dt * 9);
     }
     updateSignatureFx(dt);
-    updateZones(dt);
     updateMemoSprite(dt);
     updateStarArrows(dt);
   }
@@ -14629,7 +14631,6 @@
       drawSlashes();
       drawBolts();
       drawSignatureFx(t);
-      drawZones(t);
       drawRings();
       drawParticles();
       drawMemoSprite(t);

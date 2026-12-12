@@ -2907,6 +2907,10 @@
     const meterMax = me.meterMax || 100;
     const isMelee = char.style === "melee";
     const reach = me.r + target.r + (stats.reach || 26) * scale;
+    // Kill instinct: press the advantage when the opponent is nearly dead, and
+    // only give ground when we are the ones about to die.
+    const finishing = foeHpPct < 0.35;
+    const losing = hpPct < 0.3;
     const scores = {};
 
     // Domain — the biggest swing; best when the opponent is already bleeding.
@@ -2946,17 +2950,31 @@
       if (rangeOk) scores.tactical = 40 + (1 - foeHpPct) * 22;
     }
 
-    // Basic — always available, slightly better when we are not under fire.
+    // Basic — only scores while the swing is actually ready, so it cannot be
+    // the only option during cooldown.
     if (me.cooldown <= 0) {
       const inRange = isMelee ? dist <= reach * 1.06 : dist < 560 * scale;
-      if (inRange) scores.basic = 34 + (ctx.threat ? -12 : 8);
+      if (inRange) {
+        scores.basic = 34 + (ctx.threat ? -12 : 8) + (finishing ? 26 : 0);
+      }
     }
 
-    // Reposition — reset spacing or escape.
-    scores.reposition = ctx.threat ? 52 : hpPct < 0.35 ? 32 : 14;
+    // Approach — the default filler. Close the gap and set up the next swing
+    // instead of backing off while the attack is on cooldown.
+    scores.approach =
+      26 + (finishing ? 34 : 0) + (isMelee ? 6 : 0) - (losing ? 8 : 0);
+
+    // Reposition — giving up ground. Only when genuinely losing or resetting
+    // spacing, and never while the opponent is nearly dead.
+    if (!finishing) {
+      if (losing) scores.reposition = ctx.threat ? 56 : 36;
+      else if (ctx.threat) scores.reposition = 22;
+      else if (!isMelee) scores.reposition = 16;
+      else scores.reposition = 4;
+    }
 
     // Weighted jitter so the AI does not look like a metronome.
-    let best = "basic";
+    let best = "approach";
     let bestScore = -Infinity;
     for (const intent of Object.keys(scores)) {
       const jittered = scores[intent] * rand(0.93, 1.07);
@@ -3144,9 +3162,11 @@
 
     if (me.aiIntent === "reposition" && !me.forceDomain && !me.meterReady) {
       if (isMelee) {
-        moveFighter(me, -nx, -ny, dt, 0.85, 8.5);
+        // A fighting withdrawal: keep orbiting instead of turning our back.
+        moveFighter(me, -nx * 0.62 - ny * me.strafe * 0.5, -ny * 0.62 + nx * me.strafe * 0.5, dt, 0.78, 8.5);
+        me.facing = Math.atan2(dy, dx);
       } else {
-        moveRangedAtRange(me, target, dt, 1.15);
+        moveRangedAtRange(me, target, dt, 1.05);
       }
       return;
     }

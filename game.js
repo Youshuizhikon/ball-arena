@@ -4342,6 +4342,18 @@
       } else {
         spawnRing(me.x, me.y, me.r * 0.4, me.r * 4.8, 0.45, "255, 63, 98", 2.4);
         spawnBurst(me.x, me.y, { light: "#fff1fb", hot: "#ff6a96", color: "#c77bff", rgb: "255, 63, 98" }, 26, 300);
+        // 三途枯榷 — a long katana arc instead of a soft ring.
+        pushSignatureFx({
+          kind: "crescent",
+          x: me.x,
+          y: me.y,
+          angle,
+          radius: (me.r + target.r + 78 * view.scale),
+          width: 10 * view.scale,
+          span: Math.PI * 1.1,
+          rgb: "255, 106, 150",
+          maxLife: 0.32,
+        });
         S.screenFlash = Math.max(S.screenFlash, 0.12);
         S.screenFlashRgb = "255, 63, 98";
         S.shake = Math.max(S.shake, 5);
@@ -4409,6 +4421,22 @@
           length: 130,
           width: 14,
         });
+        // 捌 — two crossing cuts and a burnt mark left in the ground.
+        pushSignatureFx({
+          kind: "cross",
+          x: target.x,
+          y: target.y,
+          angle: targetAngle,
+          length: 150 * view.scale,
+          width: 12 * view.scale,
+          rgb: "255, 42, 62",
+          maxLife: 0.24,
+        });
+        spawnResidue("scorch", target.x, target.y, {
+          length: 54,
+          width: 10,
+          life: 1.6,
+        });
       } else if (me.charId === "volt") {
         spawnSignatureFx("volt", me.x, me.y, angle, { radius: 82 });
       } else if (me.charId === "umbra") {
@@ -4416,14 +4444,20 @@
           spawnSignatureFx("umbra", target.x, target.y, targetAngle);
         }
       } else if (me.charId === "archer") {
-        // Twin projected blades crossing at the impact point.
+        // 干将·莫邪 — the twin blades cross at the impact point.
         spawnSignatureFx("archer", target.x, target.y, targetAngle + 0.5, {
           kind: "circuit",
           radius: target.r * 1.9,
         });
-        spawnSignatureFx("archer", target.x, target.y, targetAngle - 0.5, {
-          kind: "circuit",
-          radius: target.r * 1.5,
+        pushSignatureFx({
+          kind: "cross",
+          x: target.x,
+          y: target.y,
+          angle: targetAngle,
+          length: 128 * view.scale,
+          width: 11 * view.scale,
+          rgb: "217, 59, 59",
+          maxLife: 0.24,
         });
       } else if (me.charId === "cyrene") {
         spawnSignatureFx("cyrene", target.x, target.y, targetAngle, {
@@ -4872,6 +4906,7 @@
     S.screenFlashRgb = type === "ubw" ? "255, 176, 96" : palette.rgb;
     S.darkPulse = Math.max(S.darkPulse, isClash ? 0.6 : type === "shrine" ? 0.54 : type === "ubw" ? 0.4 : 0.24);
     triggerImpactLines(type === "ubw" ? "255, 190, 120" : palette.rgb, isClash ? 1.6 : type === "shrine" ? 1.35 : 0.9);
+    triggerImpactFrame(type === "ubw" ? "255, 200, 140" : palette.rgb, isClash ? 0.85 : 0.7);
 
     if (type === "void" && !horde && target) {
       target.stunTimer = Math.max(target.stunTimer, 1.5);
@@ -6567,6 +6602,18 @@
     // Spiral arms of the drill, unwinding outward.
     spawnSignatureFx("archer", x, y, 0, { kind: "ubw", radius: 240 });
     spawnSignatureFx("cyrene", x, y, 0, { kind: "sea", radius: 220 });
+    // The spiral detonation throws hard violet rays as well as soft rings.
+    pushSignatureFx({
+      kind: "starburst",
+      x,
+      y,
+      radius: 230 * scale,
+      width: 9 * scale,
+      rays: 16,
+      rgb: "154, 92, 255",
+      maxLife: 0.44,
+    });
+    triggerImpactFrame("198, 146, 255", 0.95);
 
     // Everything nearby takes the blast.
     for (const victim of enemyUnitsOf(owner ? owner.team : "red")) {
@@ -7420,6 +7467,22 @@
     S.screenFlashRgb = "185, 132, 255";
     S.shake = Math.max(S.shake, 12);
 
+    // 一刀缭断 — three sweeping katana arcs stacked into a seal.
+    for (let i = 0; i < 3; i += 1) {
+      pushSignatureFx({
+        kind: "crescent",
+        x: target.x,
+        y: target.y,
+        angle: angle + (i - 1) * 0.9,
+        radius: (86 + i * 18) * view.scale,
+        width: 9 * view.scale,
+        span: Math.PI * 0.95,
+        rgb: "255, 106, 150",
+        maxLife: 0.34 + i * 0.03,
+      });
+    }
+    triggerImpactFrame("255, 140, 180", 0.8);
+
     for (let i = 0; i < 5; i += 1) {
       slashes.push({
         x: target.x + rand(-15, 15) * view.scale,
@@ -7620,6 +7683,15 @@
               target.slowTimer = Math.max(target.slowTimer, charged ? 0.95 : 1.4);
               target.slowFactor = 0.78;
               spawnRing(target.x, target.y, target.r * 0.5, target.r * 3.4, 0.4, shot.palette.rgb, 1.5);
+              // 苍 collapses space inward instead of just popping.
+              pushSignatureFx({
+                kind: "converge",
+                x: target.x,
+                y: target.y,
+                radius: target.r * 5.4,
+                rgb: "88, 207, 255",
+                maxLife: 0.3,
+              });
               for (let i = 0; i < 5; i += 1) {
                 const a = rand(0, TAU);
                 particles.push({
@@ -7641,6 +7713,39 @@
               target.slowFactor = 0.86;
               spawnRing(target.x, target.y, target.r * 0.3, target.r * 3.6, 0.45, "255, 104, 69", 2);
               spawnBurst(target.x, target.y, { light: "#ffe5b3", hot: "#ff9552", color: "#ff4b36", rgb: "255, 75, 54" }, 16, 220);
+              // 竈·開 — the fire collapses inward, then scorches the ground.
+              pushSignatureFx({
+                kind: "converge",
+                x: target.x,
+                y: target.y,
+                radius: target.r * 5.2,
+                rgb: "255, 120, 60",
+                maxLife: 0.3,
+              });
+              pushSignatureFx({
+                kind: "starburst",
+                x: target.x,
+                y: target.y,
+                radius: target.r * 6,
+                width: 7 * view.scale,
+                rays: 11,
+                rgb: "255, 138, 72",
+                maxLife: 0.34,
+              });
+              spawnResidue("scorch", target.x, target.y, { length: 78, width: 14, life: 2.2 });
+              triggerImpactFrame("255, 150, 90", 0.55);
+            } else if (shot.type === "hound") {
+              // 赤原猎犬 — a narrow penetrating streak along the arrow.
+              pushSignatureFx({
+                kind: "pierce",
+                x: target.x,
+                y: target.y,
+                angle: shot.angle,
+                length: 150 * view.scale,
+                width: 8 * view.scale,
+                rgb: "159, 216, 255",
+                maxLife: 0.24,
+              });
             } else if (shot.type === "reversal") {
               const push = 480 * view.scale;
               target.vx += Math.cos(shot.angle) * push;
@@ -7648,6 +7753,17 @@
               spawnRing(target.x, target.y, target.r * 0.3, target.r * 8.5, 0.55, "255, 47, 70", 3.2);
               spawnRing(target.x, target.y, target.r * 0.2, target.r * 5.2, 0.4, "255, 247, 237", 1.8);
               spawnRing(target.x, target.y, target.r * 0.12, target.r * 3.2, 0.3, "40, 2, 10", 2);
+              // 赫 — repulsion erupts outward as hard spikes.
+              pushSignatureFx({
+                kind: "starburst",
+                x: target.x,
+                y: target.y,
+                radius: target.r * 7,
+                width: 8 * view.scale,
+                rays: 14,
+                rgb: "255, 62, 103",
+                maxLife: 0.36,
+              });
               spawnBurst(
                 target.x,
                 target.y,
@@ -7676,6 +7792,18 @@
               spawnRing(target.x, target.y, target.r * 0.3, target.r * (unlimited ? 10 : 8.6), 0.75, "194, 128, 255", 3.6);
               spawnRing(target.x, target.y, target.r * 0.2, target.r * 5.6, 0.52, "255, 255, 255", 2);
               spawnRing(target.x, target.y, target.r * 0.16, target.r * 3.8, 0.42, "79, 18, 139", 2.4);
+              // 茈 — virtual mass tears outward in hard rays.
+              pushSignatureFx({
+                kind: "starburst",
+                x: target.x,
+                y: target.y,
+                radius: target.r * (unlimited ? 10 : 8.4),
+                width: (unlimited ? 9 : 7) * view.scale,
+                rays: unlimited ? 18 : 14,
+                rgb: "163, 77, 255",
+                maxLife: 0.42,
+              });
+              triggerImpactFrame("186, 130, 255", unlimited ? 0.9 : 0.7);
               spawnBurst(
                 target.x,
                 target.y,
@@ -12176,6 +12304,33 @@
           ctx.restore();
           break;
         }
+        case "starburst": {
+          // Radiating spikes — reads as a shockwave, not a soft ring.
+          const rays = fx.rays || 12;
+          const reach = fx.radius * (0.55 + p * 0.75);
+          ctx.lineCap = "round";
+          for (let i = 0; i < rays; i += 1) {
+            const a = (i / rays) * TAU + fx.seed + p * 0.35;
+            const inner = reach * 0.16;
+            const outer = reach * (0.85 + (i % 3) * 0.12);
+            const sg = ctx.createLinearGradient(
+              fx.x + Math.cos(a) * inner,
+              fx.y + Math.sin(a) * inner,
+              fx.x + Math.cos(a) * outer,
+              fx.y + Math.sin(a) * outer,
+            );
+            sg.addColorStop(0, `rgba(255, 255, 255, ${0.9 * fade})`);
+            sg.addColorStop(0.55, `rgba(${fx.rgb}, ${0.65 * fade})`);
+            sg.addColorStop(1, `rgba(${fx.rgb}, 0)`);
+            ctx.strokeStyle = sg;
+            ctx.lineWidth = Math.max(1, fx.width * (1 - p * 0.5));
+            ctx.beginPath();
+            ctx.moveTo(fx.x + Math.cos(a) * inner, fx.y + Math.sin(a) * inner);
+            ctx.lineTo(fx.x + Math.cos(a) * outer, fx.y + Math.sin(a) * outer);
+            ctx.stroke();
+          }
+          break;
+        }
         case "cross": {
           // Two crossing cuts — a sharp X instead of a ring.
           const crossLen = fx.length * (0.6 + p * 0.5);
@@ -12491,6 +12646,25 @@
           ctx.moveTo(0, 0);
           ctx.lineTo(Math.cos(a) * residue.length * rr, Math.sin(a) * residue.length * 0.55 * rr);
           ctx.stroke();
+        }
+      } else if (residue.kind === "scorch") {
+        ctx.globalCompositeOperation = "source-over";
+        const sg = ctx.createRadialGradient(0, 0, 0, 0, 0, residue.length);
+        sg.addColorStop(0, `rgba(8, 3, 4, ${0.55 * fade})`);
+        sg.addColorStop(0.6, `rgba(20, 6, 6, ${0.3 * fade})`);
+        sg.addColorStop(1, "rgba(10, 3, 3, 0)");
+        ctx.fillStyle = sg;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, residue.length, residue.length * 0.5, 0, 0, TAU);
+        ctx.fill();
+        ctx.globalCompositeOperation = "lighter";
+        for (let i = 0; i < 9; i += 1) {
+          const a = residue.seed + (i / 9) * TAU;
+          const rr = residue.length * (0.25 + (i % 4) * 0.17);
+          ctx.fillStyle = `rgba(255, 120, 60, ${0.5 * fade})`;
+          ctx.beginPath();
+          ctx.arc(Math.cos(a) * rr, Math.sin(a) * rr * 0.5, 1.4 * view.scale, 0, TAU);
+          ctx.fill();
         }
       } else if (residue.kind === "beamLine") {
         ctx.rotate(residue.angle);

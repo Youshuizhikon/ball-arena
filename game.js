@@ -681,8 +681,10 @@
     slowmo: 0,
     slowmoScale: 1,
     impactFrame: 0,
+    impactFrameHold: 0,
     impactFrameRgb: "255, 255, 255",
     sigFx: [],
+    residues: [],
     ubw: null,
     memoSprite: null,
     cyreneCosmos: null,
@@ -2103,6 +2105,7 @@
     S.cyreneCosmos = null;
     S.starArrows = [];
     S.sigFx = [];
+    S.residues = [];
 
     cancelIncantation();
 
@@ -4679,6 +4682,18 @@
             span: 1.9,
           });
         }
+        // A crescent sweep reads the swing direction far better than a ring.
+        pushSignatureFx({
+          kind: "crescent",
+          x: target.x,
+          y: target.y,
+          angle,
+          radius: 92 * view.scale,
+          width: 10 * view.scale,
+          span: Math.PI * 1.05,
+          rgb: "255, 224, 138",
+          maxLife: 0.3,
+        });
         damageFighter(target, 8, angle, "technique", attacker);
         if (target.dead || S.phase !== "battle") return;
         S.shake = Math.max(S.shake, 4);
@@ -6583,6 +6598,17 @@
     spawnRing(x, y, 6 * scale, radius, 0.42, "199, 155, 255", 2.6);
     spawnRing(x, y, 4 * scale, radius * 0.6, 0.3, "255, 179, 224", 1.6);
     spawnSignatureFx("cyrene", x, y, 0, { kind: "bloom", radius });
+    // Implode then explode: the gather reads as the skill charging in place.
+    pushSignatureFx({
+      kind: "converge",
+      x,
+      y,
+      radius: radius * 0.92,
+      rgb: "255, 179, 224",
+      maxLife: 0.26,
+    });
+    triggerImpactFrame("255, 196, 236", 0.85);
+    spawnResidue("frost", x, y, { length: radius * 0.82, width: 10, life: 1.5 });
 
     // Ice spikes bursting out of the ground around the bloom.
     for (let i = 0; i < 10; i += 1) {
@@ -6773,6 +6799,10 @@
 
     // Final collapse once the volley has landed.
     if (!S.starArrows.length && S.cyreneCosmos) {
+      if (!S.cyreneCosmos.burst) {
+        S.cyreneCosmos.burst = true;
+        triggerImpactFrame("198, 168, 255", 0.9);
+      }
       S.cyreneCosmos.duration = Math.min(S.cyreneCosmos.duration, S.cyreneCosmos.time + 0.9);
     }
   }
@@ -7125,6 +7155,39 @@
     S.shake = Math.max(S.shake, 28);
     S.hitStop = Math.max(S.hitStop, 0.12);
     triggerImpactLines("255, 232, 161", 1.8);
+
+    // Saber's own light: a column dropping on the impact, a cross-burst, and a
+    // glowing scar left along the beam's path.
+    const ix = target && !target.dead ? target.x : attacker.x + Math.cos(angle) * dist;
+    const iy = target && !target.dead ? target.y : attacker.y + Math.sin(angle) * dist;
+    pushSignatureFx({
+      kind: "pillar",
+      x: ix,
+      y: iy,
+      angle,
+      length: 340 * scale,
+      width: 26 * scale,
+      rgb: "255, 236, 176",
+      maxLife: 0.9,
+    });
+    pushSignatureFx({
+      kind: "cross",
+      x: ix,
+      y: iy,
+      angle,
+      length: 240 * scale,
+      width: 20 * scale,
+      rgb: "255, 246, 208",
+      maxLife: 0.34,
+    });
+    spawnResidue("beamLine", attacker.x + Math.cos(angle) * length * 0.42, attacker.y + Math.sin(angle) * length * 0.42, {
+      angle,
+      length: length * 0.92,
+      width: 46,
+      life: 1.7,
+    });
+    triggerImpactFrame("255, 241, 196", 1);
+
     showCallout("誓约胜利之剑", "EXCALIBUR", true);
     showSkillToast(attacker.char, "誓约胜利之剑", "宝具");
   }
@@ -7523,6 +7586,24 @@
           if (shot.type === "caladbolg" && !shot.exploded) {
             shot.exploded = true;
             caladbolgImpact(target.x, target.y, shot.owner);
+          }
+          // Cyrene's basic bolt punches in and leaves frost behind.
+          if (shot.charId === "cyrene" && shot.type !== "caladbolg") {
+            pushSignatureFx({
+              kind: "cross",
+              x: target.x,
+              y: target.y,
+              angle: shot.angle,
+              length: 74 * view.scale,
+              width: 9 * view.scale,
+              rgb: "199, 155, 255",
+              maxLife: 0.22,
+            });
+            spawnResidue("frost", target.x, target.y, {
+              length: 48,
+              width: 8,
+              life: 0.9,
+            });
           }
           spawnBurst(shot.x, shot.y, shot.palette, 12, 140);
           spawnRing(shot.x, shot.y, shot.r, shot.r * 5.5, 0.35, shot.palette.rgb, 1.5);
@@ -8519,6 +8600,7 @@
     S.cyreneCosmos = null;
     S.starArrows = [];
     S.sigFx = [];
+    S.residues = [];
   }
 
   function clearHordeOverlays() {
@@ -9601,6 +9683,7 @@
     S.cyreneCosmos = null;
     S.starArrows = [];
     S.sigFx = [];
+    S.residues = [];
 
     if (UI.blackFlash) {
       window.clearTimeout(blackFlashTimer);
@@ -12093,6 +12176,92 @@
           ctx.restore();
           break;
         }
+        case "cross": {
+          // Two crossing cuts — a sharp X instead of a ring.
+          const crossLen = fx.length * (0.6 + p * 0.5);
+          const crossW = fx.width * (1 - p * 0.45);
+          for (let k = 0; k < 2; k += 1) {
+            ctx.save();
+            ctx.translate(fx.x, fx.y);
+            ctx.rotate(fx.angle + (k === 0 ? Math.PI * 0.25 : -Math.PI * 0.25));
+            const cg = ctx.createLinearGradient(-crossLen * 0.5, 0, crossLen * 0.5, 0);
+            cg.addColorStop(0, `rgba(${fx.rgb}, 0)`);
+            cg.addColorStop(0.5, `rgba(${fx.rgb}, ${0.9 * fade})`);
+            cg.addColorStop(1, "rgba(255, 255, 255, 0)");
+            ctx.fillStyle = cg;
+            ctx.beginPath();
+            ctx.moveTo(-crossLen * 0.5, -crossW * 0.5);
+            ctx.lineTo(crossLen * 0.5, 0);
+            ctx.lineTo(-crossLen * 0.5, crossW * 0.5);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+          }
+          break;
+        }
+        case "pillar": {
+          // A column of light dropping onto the impact point.
+          const ph = fx.length * (0.5 + p * 0.7);
+          const pw = Math.max(2, fx.width * (1 - p * 0.3));
+          const pg = ctx.createLinearGradient(fx.x - pw, 0, fx.x + pw, 0);
+          pg.addColorStop(0, `rgba(${fx.rgb}, 0)`);
+          pg.addColorStop(0.5, `rgba(255, 255, 255, ${0.9 * fade})`);
+          pg.addColorStop(1, `rgba(${fx.rgb}, 0)`);
+          ctx.fillStyle = pg;
+          ctx.fillRect(fx.x - pw, fx.y - ph, pw * 2, ph);
+          const pb = ctx.createRadialGradient(fx.x, fx.y, 0, fx.x, fx.y, pw * 2.6);
+          pb.addColorStop(0, `rgba(255, 255, 255, ${0.85 * fade})`);
+          pb.addColorStop(0.4, `rgba(${fx.rgb}, ${0.5 * fade})`);
+          pb.addColorStop(1, `rgba(${fx.rgb}, 0)`);
+          ctx.fillStyle = pb;
+          ctx.beginPath();
+          ctx.arc(fx.x, fx.y, pw * 2.6, 0, TAU);
+          ctx.fill();
+          break;
+        }
+        case "crescent": {
+          // A thick crescent sweeping along the swing direction.
+          const cr = fx.radius * (0.85 + p * 0.35);
+          const spread = fx.span || Math.PI * 0.85;
+          const a0 = fx.angle - spread / 2;
+          const a1 = fx.angle + spread / 2;
+          const cg = ctx.createLinearGradient(
+            fx.x + Math.cos(a0) * cr,
+            fx.y + Math.sin(a0) * cr,
+            fx.x + Math.cos(a1) * cr,
+            fx.y + Math.sin(a1) * cr,
+          );
+          cg.addColorStop(0, `rgba(${fx.rgb}, 0)`);
+          cg.addColorStop(0.5, `rgba(255, 255, 255, ${0.92 * fade})`);
+          cg.addColorStop(1, `rgba(${fx.rgb}, 0)`);
+          ctx.strokeStyle = cg;
+          ctx.lineCap = "round";
+          ctx.lineWidth = Math.max(1, fx.width * (1 - p * 0.4));
+          ctx.beginPath();
+          ctx.arc(fx.x, fx.y, cr, a0, a1);
+          ctx.stroke();
+          break;
+        }
+        case "converge": {
+          // Light collapsing inward — the gather before a burst.
+          const kr = Math.max(2, fx.radius * (1 - p * 0.86));
+          ctx.strokeStyle = `rgba(${fx.rgb}, ${0.85 * fade})`;
+          ctx.lineWidth = 2 + p * 2.5;
+          ctx.beginPath();
+          ctx.arc(fx.x, fx.y, kr, 0, TAU);
+          ctx.stroke();
+          for (let i = 0; i < 10; i += 1) {
+            const a = (i / 10) * TAU + fx.seed + p * 3;
+            const r0 = kr * 1.16;
+            ctx.strokeStyle = `rgba(${fx.rgb}, ${0.55 * fade})`;
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.moveTo(fx.x + Math.cos(a) * r0, fx.y + Math.sin(a) * r0);
+            ctx.lineTo(fx.x + Math.cos(a) * kr * 0.82, fx.y + Math.sin(a) * kr * 0.82);
+            ctx.stroke();
+          }
+          break;
+        }
         case "pierce": {
           // A straight tapered streak: penetration, spike, or a blade trail.
           const grow = clamp(p / 0.35, 0, 1);
@@ -12267,6 +12436,82 @@
     ctx.restore();
   }
 
+  /* ------------------------------------------------------------------
+     Ground residue — scorch lines, frost patches, glowing beam scars.
+     Lingering marks are what make a hit feel like it left a wound.
+     ------------------------------------------------------------------ */
+
+  function spawnResidue(kind, x, y, opts = {}) {
+    const life = opts.life || 1.2;
+    S.residues.push({
+      kind,
+      x,
+      y,
+      angle: Number(opts.angle) || 0,
+      length: (opts.length || 120) * view.scale,
+      width: (opts.width || 12) * view.scale,
+      rgb: opts.rgb || "255, 255, 255",
+      life,
+      maxLife: life,
+      seed: rng.next() * TAU,
+    });
+    if (S.residues.length > 36) S.residues.shift();
+  }
+
+  function updateResidues(dt) {
+    if (!S.residues.length) return;
+    for (const residue of S.residues) residue.life -= dt;
+    S.residues = S.residues.filter((residue) => residue.life > 0);
+  }
+
+  function drawResidues(t) {
+    if (!S.residues.length) return;
+    ctx.save();
+    for (const residue of S.residues) {
+      const k = clamp(residue.life / residue.maxLife, 0, 1);
+      const fade = k * k;
+      ctx.save();
+      ctx.translate(residue.x, residue.y);
+      if (residue.kind === "frost") {
+        ctx.globalCompositeOperation = "lighter";
+        const lg = ctx.createRadialGradient(0, 0, 0, 0, 0, residue.length);
+        lg.addColorStop(0, `rgba(196, 236, 255, ${0.3 * fade})`);
+        lg.addColorStop(0.6, `rgba(150, 200, 255, ${0.13 * fade})`);
+        lg.addColorStop(1, "rgba(120, 160, 255, 0)");
+        ctx.fillStyle = lg;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, residue.length, residue.length * 0.55, 0, 0, TAU);
+        ctx.fill();
+        ctx.strokeStyle = `rgba(232, 246, 255, ${0.5 * fade})`;
+        ctx.lineWidth = 1.1;
+        for (let i = 0; i < 7; i += 1) {
+          const a = residue.seed + (i / 7) * TAU;
+          const rr = 0.42 + (i % 3) * 0.2;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(Math.cos(a) * residue.length * rr, Math.sin(a) * residue.length * 0.55 * rr);
+          ctx.stroke();
+        }
+      } else if (residue.kind === "beamLine") {
+        ctx.rotate(residue.angle);
+        ctx.globalCompositeOperation = "lighter";
+        const lg = ctx.createLinearGradient(-residue.length * 0.5, 0, residue.length * 0.5, 0);
+        lg.addColorStop(0, "rgba(255, 236, 176, 0)");
+        lg.addColorStop(0.5, `rgba(255, 236, 176, ${0.55 * fade})`);
+        lg.addColorStop(1, "rgba(255, 236, 176, 0)");
+        ctx.strokeStyle = lg;
+        ctx.lineCap = "round";
+        ctx.lineWidth = Math.max(1, residue.width * 0.4 * fade);
+        ctx.beginPath();
+        ctx.moveTo(-residue.length * 0.5, 0);
+        ctx.lineTo(residue.length * 0.5, 0);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
   function spawnCelebration(fighter) {
     const angle = rand(-Math.PI, 0);
     const radial = fighter.r + rand(4, 20) * view.scale;
@@ -12334,6 +12579,16 @@
     S.impactLinesRgb = rgb;
   }
 
+  /* Impact frame — the world dims for ~3 frames so a skill's own light reads
+     as the only bright thing on screen. Decays on wall-clock time so hitstop
+     does not stretch it. */
+  function triggerImpactFrame(rgb = "255, 255, 255", strength = 1) {
+    S.impactFrame = Math.max(S.impactFrame || 0, clamp(strength, 0.15, 1));
+    S.impactFrameRgb = rgb;
+    // Guarantee one full-strength frame regardless of the frame rate.
+    S.impactFrameHold = 1;
+  }
+
   function updateEffects(dt) {
     for (const p of particles) {
       p.life -= dt;
@@ -12395,10 +12650,8 @@
       S.slowmo = Math.max(0, S.slowmo - dt);
       if (S.slowmo <= 0) S.slowmoScale = 1;
     }
-    if (S.impactFrame > 0) {
-      S.impactFrame = Math.max(0, S.impactFrame - dt * 9);
-    }
     updateSignatureFx(dt);
+    updateResidues(dt);
     updateMemoSprite(dt);
     updateStarArrows(dt);
   }
@@ -14624,6 +14877,7 @@
       for (const unit of summons) {
         if (unit && !unit.dead) drawShadow(unit);
       }
+      drawResidues(t);
       drawEchoes();
       if (red) drawTrail(red);
       if (blue) drawTrail(blue);
@@ -14647,6 +14901,18 @@
         drawFighter(unit, t);
         drawSummonHud(unit);
       }
+
+      // Impact frame: the world drops into shadow for a couple of frames so the
+      // skill's own light is the only thing left on screen.
+      if (S.impactFrame > 0) {
+        const k = clamp(S.impactFrame, 0, 1);
+        const pad = Math.max(view.w, view.h) * 1.4;
+        ctx.save();
+        ctx.fillStyle = `rgba(3, 5, 12, ${0.68 * k})`;
+        ctx.fillRect(camera.x - pad, camera.y - pad, pad * 2, pad * 2);
+        ctx.restore();
+      }
+
       drawSlashes();
       drawBolts();
       drawSignatureFx(t);
@@ -14754,6 +15020,14 @@
     if (playerInput) playerInput.update();
     if (S.cine) updateCine(rawDt);
     if (S.showcase) updateShowcase(rawDt);
+    // Presentation-only timers decay on wall-clock time so hitstop cannot
+    // stretch an impact frame across the whole freeze. The per-frame step is
+    // capped so a slow frame can never skip the flash entirely.
+    if (S.impactFrameHold > 0) {
+      S.impactFrameHold -= 1;
+    } else if (S.impactFrame > 0) {
+      S.impactFrame = Math.max(0, S.impactFrame - Math.min(0.45, rawDt * 16));
+    }
 
     if (!S.paused && !modalOpen) {
       if (S.saberCast) {

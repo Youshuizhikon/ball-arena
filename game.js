@@ -652,7 +652,8 @@
     zones: [],
     ubw: null,
     memoSprite: null,
-    cyrenePulses: [],
+    cyreneCosmos: null,
+    starArrows: [],
     cine: null,
     showcase: null,
     screenFlash: 0,
@@ -2066,9 +2067,9 @@
     echoes = [];
     bolts = [];
     S.zones = [];
-    S.ubw = null;
-    S.memoSprite = null;
-    S.cyrenePulses = [];
+   S.memoSprite = null;
+    S.cyreneCosmos = null;
+    S.starArrows = [];
     S.sigFx = [];
 
     cancelIncantation();
@@ -2725,7 +2726,8 @@
       const target = fighter === red ? blue : red;
       if (canCast && fighter.ultDelay <= 0) {
         if (S.phase === "battle" && target && !target.dead && !fighter.dead) {
-          castUltimate(fighter, target);
+          const useDomain = !!fighter.char.domain && (fighter.domainCd || 0) <= 0;
+          castUltimate(fighter, target, useDomain ? "domain" : "ultimate");
         } else {
           fighter.meter = 0;
           fighter.meterReady = false;
@@ -4394,15 +4396,18 @@
     gainMeter(attacker, character.meter.gain == null ? 1 : character.meter.gain);
   }
 
-  function castUltimate(attacker, target) {
+  function castUltimate(attacker, target, mode) {
     if (!attacker || !target || attacker.dead || target.dead || S.phase !== "battle") return;
     if (attacker.isAlly) return;
     if (S.hollow.active || isVoidLocked(attacker)) return;
     if (!attacker.meterReady) return;
     const character = attacker.char;
-    if (character.domain && teamHasDomain(attacker.team)) return;
+    // "ultimate" forces the damaging ultimate even when the character also owns
+    // a domain; "domain" forces the domain. Undefined keeps the AI behaviour.
+    const wantsDomain = !!character.domain && mode !== "ultimate";
+    if (wantsDomain && teamHasDomain(attacker.team)) return;
 
-    if (character.domain) {
+    if (wantsDomain) {
       if (attacker.cast || S.incantation) return;
       S.pendingDomainClash =
         target &&
@@ -4478,7 +4483,7 @@
       showSkillToast(character, character.ultimate.name, "终结");
     }
     triggerImpactLines(attacker.palette.rgb, 0.85);
-    if (character.id === "archer") castUnlimitedBladeWorks(attacker, target);
+    if (character.id === "archer") castCaladbolg(attacker, target);
     else if (character.id === "volt") castExcalibur(attacker, target);
     else if (character.id === "umbra") castAcheronUltimate(attacker, target);
     else if (character.id === "cyrene") castCyreneUltimate(attacker, target);
@@ -4507,8 +4512,7 @@
       target,
       scale: view.scale,
     });
-    const voiceDuration = domain.type === "shrine" ? 5.85 : domain.type === "void" ? 5 : 0;
-    const duration = Math.max(domain.duration || 4.8, voiceDuration);
+    const voiceDuration = domain.type === "shrine" ? 5.85 : domain.type === "void" ? 5 : 0;    const duration = Math.max(domain.duration || 4.8, voiceDuration);
     const type = domain.type || "void";
     const domainBehavior = attacker.char.domain || {};
     const intensity = domainBehavior.intensity || (type === "shrine" ? 1.45 : 1);
@@ -4556,11 +4560,11 @@
     attacker.techniqueCount = 0;
     attacker.forceDomain = false;
     attacker.domainCd = 14;
-    S.shake = Math.max(S.shake, isClash ? 30 : type === "shrine" ? 20 : 14);
-    S.screenFlash = Math.max(S.screenFlash, isClash ? 0.34 : type === "shrine" ? 0.26 : 0.16);
-    S.screenFlashRgb = palette.rgb;
-    S.darkPulse = Math.max(S.darkPulse, isClash ? 0.6 : type === "shrine" ? 0.54 : 0.24);
-    triggerImpactLines(palette.rgb, isClash ? 1.6 : type === "shrine" ? 1.35 : 0.9);
+    S.shake = Math.max(S.shake, isClash ? 30 : type === "shrine" || type === "ubw" ? 20 : 14);
+    S.screenFlash = Math.max(S.screenFlash, isClash ? 0.34 : type === "shrine" || type === "ubw" ? 0.26 : 0.16);
+    S.screenFlashRgb = type === "ubw" ? "255, 176, 96" : palette.rgb;
+    S.darkPulse = Math.max(S.darkPulse, isClash ? 0.6 : type === "shrine" ? 0.54 : type === "ubw" ? 0.4 : 0.24);
+    triggerImpactLines(type === "ubw" ? "255, 190, 120" : palette.rgb, isClash ? 1.6 : type === "shrine" ? 1.35 : 0.9);
 
     if (type === "void" && !horde && target) {
       target.stunTimer = Math.max(target.stunTimer, 1.5);
@@ -4584,6 +4588,34 @@
           0.42,
           10,
         );
+      }
+    } else if (type === "ubw") {
+      // The sword hill answers: a ring of projected blades erupts around the caster.
+      const scale = view.scale;
+      for (let i = 0; i < 14; i += 1) {
+        const a = (i / 14) * TAU + rand(-0.12, 0.12);
+        const dist = rand(90, 300) * scale;
+        spawnSignatureFx("archer", attacker.x + Math.cos(a) * dist, attacker.y + Math.sin(a) * dist, a, {
+          kind: "blade",
+          radius: rand(30, 54),
+        });
+      }
+      for (let i = 0; i < 22; i += 1) {
+        const a = rand(0, TAU);
+        const dist = rand(60, 280) * scale;
+        particles.push({
+          x: cx + Math.cos(a) * dist,
+          y: cy + Math.sin(a) * dist,
+          vx: Math.cos(a) * rand(10, 46) * scale,
+          vy: rand(-70, -20) * scale,
+          life: rand(0.5, 1.1),
+          maxLife: 1.1,
+          size: rand(0.9, 2.2) * scale,
+          color: rng.next() < 0.5 ? "#ffd9a8" : "#ff8a5a",
+          drag: 1.1,
+          gravity: 18,
+          shape: "spark",
+        });
       }
     } else {
       for (let i = 0; i < 18; i += 1) {
@@ -5983,6 +6015,23 @@
 
   function castDomainTick(domain, owner, target) {
     const angle = Math.atan2(target.y - owner.y, target.x - owner.x);
+    if (domain.type === "ubw") {
+      // 无限剑制 — a projected sword drops out of the burning sky onto the target.
+      const scale = view.scale;
+      const intensity = domain.intensity || 1.3;
+      const dropX = target.x + rand(-46, 46) * scale;
+      const dropY = target.y + rand(-34, 34) * scale;
+      spawnSignatureFx("archer", dropX, dropY, rand(0, TAU), {
+        kind: "blade",
+        radius: rand(30, 46) * intensity,
+      });
+      damageFighter(target, 4, angle, "domain", owner);
+      if (target.dead || S.phase !== "battle") return;
+      spawnRing(dropX, dropY, target.r * 0.2, target.r * 4.4, 0.36, "255, 196, 140", 1.8);
+      spawnBurst(dropX, dropY, { light: "#fff2dc", hot: "#ffb072", color: "#e0612f", rgb: "224, 97, 47" }, 10, 190);
+      S.shake = Math.max(S.shake, 5);
+      return;
+    }
     if (domain.type === "acheron") {
       target.voidMark = Math.max(target.voidMark || 0, 2.2);
       damageFighter(target, 6, angle, "domain", owner);
@@ -6128,100 +6177,102 @@
     S.screenFlashRgb = "159, 216, 255";
   }
 
-  function castUnlimitedBladeWorks(attacker, target) {
-    if (!attacker) return;
+  /* ------------------------------------------------------------------
+     Archer — 伪·螺旋剑 (Caladbolg II)
+     A spiral arrow that drills through everything and detonates into a
+     radial shock of twisted space. No sky beams: the arrow is the attack.
+     ------------------------------------------------------------------ */
+
+  function castCaladbolg(attacker, target) {
+    if (!attacker || !target) return;
     const scale = view.scale;
-    const enemies = enemyUnitsOf(attacker.team);
-    S.ubw = {
+    const angle = Math.atan2(target.y - attacker.y, target.x - attacker.x);
+    const speed = 760 * scale;
+    const startDist = attacker.r + 18 * scale;
+
+    projectiles.push({
+      x: attacker.x + Math.cos(angle) * startDist,
+      y: attacker.y + Math.sin(angle) * startDist,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      r: 16 * scale,
+      angle,
+      damage: 34,
+      life: 2.2,
+      age: 0,
+      trail: [],
+      trailTimer: 0,
+      palette: { light: "#f4e6ff", hot: "#d59bff", color: "#9a5cff", deep: "#2a0b52", rgb: "154, 92, 255" },
+      charId: attacker.charId,
+      type: "caladbolg",
+      pierce: true,
+      buildMeter: false,
+      spin: 0,
       owner: attacker,
-      team: attacker.team,
-      time: 0,
-      duration: 3.9,
-      schedule: [],
-      hits: new Map(),
-    };
-    const total = 26;
-    for (let i = 0; i < total; i += 1) {
-      const pick = enemies.length ? enemies[Math.floor(rng.next() * enemies.length)] : attacker;
-      S.ubw.schedule.push({
-        at: 0.32 + i * 0.085,
-        x: pick.x + rand(-95, 95) * scale,
-        y: pick.y + rand(-95, 95) * scale,
-        done: false,
+    });
+
+    attacker.vx -= Math.cos(angle) * 180 * scale;
+    attacker.vy -= Math.sin(angle) * 180 * scale;
+    spawnRing(attacker.x, attacker.y, attacker.r * 0.4, attacker.r * 4.2, 0.42, "154, 92, 255", 2.6);
+    spawnSignatureFx("archer", attacker.x, attacker.y, angle, { kind: "circuit", radius: attacker.r * 3 });
+    bus.emit("ability:cast", { ability: "archer.caladbolg", caster: attacker, target, angle });
+    S.shake = Math.max(S.shake, 9);
+    S.screenFlash = Math.max(S.screenFlash, 0.12);
+    S.screenFlashRgb = "186, 130, 255";
+  }
+
+  // The detonation: a violet spiral shock that throws light blades outward.
+  function caladbolgImpact(x, y, owner) {
+    const scale = view.scale;
+    const palette = { light: "#f4e6ff", hot: "#d59bff", color: "#9a5cff", rgb: "154, 92, 255" };
+    const intensity = 1.15;
+
+    S.screenFlash = Math.max(S.screenFlash, 0.3);
+    S.screenFlashRgb = "198, 146, 255";
+    S.darkPulse = Math.max(S.darkPulse, 0.32);
+    S.shake = Math.max(S.shake, 22);
+    S.hitStop = Math.max(S.hitStop, 0.11);
+    S.hitStopPeak = Math.max(S.hitStopPeak, S.hitStop);
+    triggerImpactLines("176, 116, 255", 1.5);
+
+    spawnRing(x, y, 8 * scale, 238 * scale, 0.6, "212, 168, 255", 3.2);
+    spawnRing(x, y, 6 * scale, 150 * scale, 0.46, "255, 255, 255", 1.8);
+    spawnRing(x, y, 4 * scale, 96 * scale, 0.36, "120, 62, 220", 2.4);
+    spawnBurst(x, y, palette, 52, 460);
+
+    // Radial light blades thrown out along the shock.
+    for (let i = 0; i < 26; i += 1) {
+      const a = (i / 26) * TAU + rand(-0.08, 0.08);
+      const len = rand(140, 300) * scale * intensity;
+      slashes.push({
+        x,
+        y,
+        angle: a,
+        radius: len,
+        life: 0.42 + rand(0, 0.18),
+        maxLife: 0.6,
+        rgb: i % 3 === 0 ? "255, 255, 255" : "176, 116, 255",
+        color: i % 3 === 0 ? "#ffffff" : "#d8b4ff",
+        hot: "#f6ecff",
       });
     }
-    S.screenFlash = Math.max(S.screenFlash, 0.34);
-    S.screenFlashRgb = "255, 186, 150";
-    S.darkPulse = Math.max(S.darkPulse, 0.4);
-    S.shake = Math.max(S.shake, 20);
-    S.hitStop = Math.max(S.hitStop, 0.12);
-    S.hitStopPeak = Math.max(S.hitStopPeak, S.hitStop);
-    bus.emit("ability:cast", { ability: "archer.ubw", caster: attacker, target });
-    spawnRing(attacker.x, attacker.y, attacker.r * 0.4, 640 * scale, 1.2, "255, 150, 120", 3.2);
-    spawnSignatureFx("archer", attacker.x, attacker.y, 0, { kind: "ubw", radius: 220 });
-  }
 
-  function updateUwb(dt) {
-    const ubw = S.ubw;
-    if (!ubw) return;
-    ubw.time += dt;
-    const scale = view.scale;
-    for (const item of ubw.schedule) {
-      if (item.done || ubw.time < item.at) continue;
-      item.done = true;
-      spawnSignatureFx("archer", item.x, item.y, 0, { kind: "blade", radius: 42 });
-      const victims = enemyUnitsOf(ubw.team).filter(
-        (unit) => Math.hypot(unit.x - item.x, unit.y - item.y) < 70 * scale,
-      );
-      for (const victim of victims) {
-        const count = ubw.hits.get(victim) || 0;
-        if (count >= 6) continue;
-        ubw.hits.set(victim, count + 1);
-        damageFighter(
-          victim,
-          8,
-          Math.atan2(victim.y - item.y, victim.x - item.x),
-          "ultimate",
-          ubw.owner,
-        );
-      }
-      spawnRing(item.x, item.y, 6 * scale, 56 * scale, 0.3, "255, 170, 140", 1.4);
-    }
-    if (ubw.time >= ubw.duration) S.ubw = null;
-  }
+    // Spiral arms of the drill, unwinding outward.
+    spawnSignatureFx("archer", x, y, 0, { kind: "ubw", radius: 240 });
+    spawnSignatureFx("cyrene", x, y, 0, { kind: "sea", radius: 220 });
 
-  function drawUwbOverlay(t) {
-    const ubw = S.ubw;
-    if (!ubw) return;
-    const fade = clamp(Math.min(ubw.time / 0.4, (ubw.duration - ubw.time) / 0.6), 0, 1);
-    if (fade <= 0) return;
-    ctx.save();
-    ctx.globalCompositeOperation = "lighter";
-    const glow = ctx.createRadialGradient(
-      view.w / 2,
-      view.h * 0.62,
-      0,
-      view.w / 2,
-      view.h * 0.62,
-      Math.max(view.w, view.h) * 0.72,
-    );
-    glow.addColorStop(0, `rgba(255, 138, 96, ${0.16 * fade})`);
-    glow.addColorStop(0.5, `rgba(180, 48, 48, ${0.1 * fade})`);
-    glow.addColorStop(1, "rgba(40, 4, 10, 0)");
-    ctx.fillStyle = glow;
-    ctx.fillRect(0, 0, view.w, view.h);
-    // A faint horizon of planted blades.
-    ctx.strokeStyle = `rgba(255, 196, 160, ${0.22 * fade})`;
-    ctx.lineWidth = 1;
-    for (let i = 0; i < 40; i += 1) {
-      const x = (i / 40) * view.w + Math.sin(t * 0.7 + i) * 6;
-      const h = 16 + ((i * 37) % 26);
-      ctx.beginPath();
-      ctx.moveTo(x, view.h * 0.78);
-      ctx.lineTo(x + 1.5, view.h * 0.78 - h);
-      ctx.stroke();
+    // Everything nearby takes the blast.
+    for (const victim of enemyUnitsOf(owner ? owner.team : "red")) {
+      if (!victim || victim.dead) continue;
+      const dist = Math.hypot(victim.x - x, victim.y - y);
+      if (dist > 210 * scale) continue;
+      const falloff = 1 - clamp(dist / (210 * scale), 0, 1) * 0.45;
+      const angle = Math.atan2(victim.y - y, victim.x - x);
+      damageFighter(victim, Math.round(26 * falloff), angle, "ultimate", owner);
+      if (victim.dead) continue;
+      victim.vx += Math.cos(angle) * 300 * scale;
+      victim.vy += Math.sin(angle) * 300 * scale;
     }
-    ctx.restore();
   }
 
   /* ------------------------------------------------------------------
@@ -6344,42 +6395,253 @@
       x: attacker.x,
       y: attacker.y,
     };
-    S.cyrenePulses = [0.18, 0.78, 1.38];
+
+    // 星矢齐射 — a volley of memory arrows falls diagonally out of the stars.
+    S.cyreneCosmos = { owner: attacker, time: 0, duration: 3.8 };
+    const enemies = enemyUnitsOf(attacker.team);
+    const pools = enemies.length ? enemies : [target || attacker];
+    S.starArrows = [];
+    const total = 28;
+    for (let i = 0; i < total; i += 1) {
+      const pick = pools[i % pools.length];
+      if (!pick) continue;
+      const fromLeft = i % 2 === 0;
+      const startX = pick.x + (fromLeft ? -1 : 1) * rand(320, 760) * scale;
+      const startY = pick.y - rand(320, 640) * scale;
+      const angle = Math.atan2(pick.y - startY, pick.x - startX);
+      const speed = rand(1100, 1600) * scale;
+      S.starArrows.push({
+        x: startX,
+        y: startY,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        angle,
+        speed,
+        r: rand(5, 9) * scale,
+        trail: [],
+        life: 1.6,
+        maxLife: 1.6,
+        delay: 0.12 + i * 0.055,
+        target: pick,
+        owner: attacker,
+        damage: 8,
+        done: false,
+      });
+    }
+
     bus.emit("ability:cast", { ability: "cyrene.ultimate", caster: attacker, target });
-    S.screenFlash = Math.max(S.screenFlash, 0.28);
-    S.screenFlashRgb = "255, 179, 224";
-    S.darkPulse = Math.max(S.darkPulse, 0.24);
-    S.shake = Math.max(S.shake, 16);
-    S.hitStop = Math.max(S.hitStop, 0.1);
+    S.screenFlash = Math.max(S.screenFlash, 0.26);
+    S.screenFlashRgb = "198, 168, 255";
+    S.darkPulse = Math.max(S.darkPulse, 0.34);
+    S.shake = Math.max(S.shake, 14);
+    S.hitStop = Math.max(S.hitStop, 0.09);
     S.hitStopPeak = Math.max(S.hitStopPeak, S.hitStop);
-    spawnRing(attacker.x, attacker.y, attacker.r * 0.4, 520 * scale, 1.1, "255, 179, 224", 3);
-    spawnSignatureFx("cyrene", attacker.x, attacker.y, 0, { kind: "sea", radius: 260 });
+    spawnRing(attacker.x, attacker.y, attacker.r * 0.4, 420 * scale, 0.9, "198, 168, 255", 2.6);
+    spawnSignatureFx("cyrene", attacker.x, attacker.y, 0, { kind: "sea", radius: 240 });
+  }
+
+  function updateStarArrows(dt) {
+    // Advance the cosmic backdrop even after the volley is spent.
+    if (S.cyreneCosmos) {
+      S.cyreneCosmos.time += dt;
+      if (S.cyreneCosmos.time >= S.cyreneCosmos.duration) S.cyreneCosmos = null;
+    }
+    if (!S.starArrows || !S.starArrows.length) return;
+    const scale = view.scale;
+    for (const arrow of S.starArrows) {
+      if (arrow.done) continue;
+      if (arrow.delay > 0) {
+        arrow.delay -= dt;
+        continue;
+      }
+      arrow.life -= dt;
+      arrow.x += arrow.vx * dt;
+      arrow.y += arrow.vy * dt;
+      arrow.trail.unshift({ x: arrow.x, y: arrow.y });
+      if (arrow.trail.length > 14) arrow.trail.pop();
+
+      const target = arrow.target;
+      const hitTarget =
+        target &&
+        !target.dead &&
+        Math.hypot(target.x - arrow.x, target.y - arrow.y) < target.r + arrow.r + 6 * scale;
+
+      if (hitTarget || arrow.life <= 0) {
+        arrow.done = true;
+        const ix = hitTarget ? target.x : arrow.x;
+        const iy = hitTarget ? target.y : arrow.y;
+        spawnRing(ix, iy, 4 * scale, 92 * scale, 0.36, "214, 190, 255", 2);
+        spawnRing(ix, iy, 3 * scale, 52 * scale, 0.28, "255, 255, 255", 1.4);
+        spawnBurst(ix, iy, { light: "#f2ecff", hot: "#c9a8ff", color: "#8a5cff", rgb: "138, 92, 255" }, 12, 240);
+        // A short outward fan of light streaks, not a beam.
+        for (let i = 0; i < 4; i += 1) {
+          slashes.push({
+            x: ix,
+            y: iy,
+            angle: arrow.angle + Math.PI + (i - 1.5) * 0.5,
+            radius: rand(46, 96) * scale,
+            life: 0.24,
+            maxLife: 0.24,
+            rgb: "198, 168, 255",
+            color: "#e9dcff",
+            hot: "#ffffff",
+          });
+        }
+        if (hitTarget) {
+          const angle = Math.atan2(target.y - arrow.y, target.x - arrow.x);
+          damageFighter(target, arrow.damage, angle, "ultimate", arrow.owner);
+        }
+        S.shake = Math.max(S.shake, 4);
+      }
+    }
+    S.starArrows = S.starArrows.filter((arrow) => !arrow.done && arrow.life > 0);
+
+    // Final collapse once the volley has landed.
+    if (!S.starArrows.length && S.cyreneCosmos) {
+      S.cyreneCosmos.duration = Math.min(S.cyreneCosmos.duration, S.cyreneCosmos.time + 0.9);
+    }
+  }
+
+  function drawStarArrows() {
+    if (!S.starArrows || !S.starArrows.length) return;
+    const scale = view.scale;
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    for (const arrow of S.starArrows) {
+      if (arrow.done || arrow.delay > 0) continue;
+      // Long tapering trail.
+      const trail = arrow.trail;
+      if (trail.length > 1) {
+        for (let i = trail.length - 1; i > 0; i -= 1) {
+          const a = trail[i];
+          const b = trail[i - 1];
+          const k = 1 - i / trail.length;
+          ctx.strokeStyle = `rgba(196, 160, 255, ${0.62 * k})`;
+          ctx.lineWidth = (1.2 + k * 5.2) * scale;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.5)";
+        ctx.lineWidth = 1.1 * scale;
+        ctx.beginPath();
+        ctx.moveTo(trail[trail.length - 1].x, trail[trail.length - 1].y);
+        ctx.lineTo(arrow.x, arrow.y);
+        ctx.stroke();
+      }
+      // Arrowhead.
+      ctx.save();
+      ctx.translate(arrow.x, arrow.y);
+      ctx.rotate(arrow.angle);
+      const grad = ctx.createLinearGradient(-arrow.r * 4, 0, arrow.r * 1.4, 0);
+      grad.addColorStop(0, "rgba(138, 92, 255, 0)");
+      grad.addColorStop(0.6, "rgba(198, 168, 255, 0.8)");
+      grad.addColorStop(1, "rgba(255, 255, 255, 0.98)");
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(arrow.r * 1.6, 0);
+      ctx.lineTo(-arrow.r * 0.6, -arrow.r * 0.85);
+      ctx.lineTo(-arrow.r * 2.4, 0);
+      ctx.lineTo(-arrow.r * 0.6, arrow.r * 0.85);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  function drawCyreneCosmos(t) {
+    const cosmos = S.cyreneCosmos;
+    if (!cosmos) return;
+    const fade = clamp(Math.min(cosmos.time / 0.22, (cosmos.duration - cosmos.time) / 0.7), 0, 1);
+    if (fade > 0) {
+      ctx.save();
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = "source-over";
+      // Deep space backdrop.
+      const space = ctx.createRadialGradient(
+        view.w * 0.5,
+        view.h * 0.38,
+        20,
+        view.w * 0.5,
+        view.h * 0.5,
+        Math.max(view.w, view.h) * 0.78,
+      );
+      space.addColorStop(0, `rgba(86, 52, 176, ${0.78 * fade})`);
+      space.addColorStop(0.42, `rgba(28, 16, 82, ${0.74 * fade})`);
+      space.addColorStop(1, `rgba(5, 2, 20, ${0.66 * fade})`);
+      ctx.fillStyle = space;
+      ctx.fillRect(0, 0, view.w, view.h);
+
+      // Starfield.
+      ctx.globalCompositeOperation = "lighter";
+      for (let i = 0; i < 160; i += 1) {
+        const seed = i * 37.13;
+        const sx = (seed * 23.7) % view.w;
+        const sy = (seed * 11.9) % view.h;
+        const twinkle = 0.4 + 0.6 * Math.abs(Math.sin(t * 1.6 + i));
+        ctx.globalAlpha = fade * twinkle * (0.45 + (i % 5) * 0.14);
+        ctx.fillStyle = i % 7 === 0 ? "#c9b6ff" : i % 3 === 0 ? "#9fd8ff" : "#ffffff";
+        ctx.beginPath();
+        ctx.arc(sx, sy, (0.8 + (i % 4) * 0.7) * view.scale, 0, TAU);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      // Two memory ribbons sweeping out of the centre, like the reference.
+      const cxr = view.w / 2;
+      const cyr = view.h * 0.5;
+      for (let side = -1; side <= 1; side += 2) {
+        const grad = ctx.createLinearGradient(cxr, cyr, cxr + side * view.w * 0.5, cyr - view.h * 0.2);
+        grad.addColorStop(0, `rgba(255, 255, 255, ${0.5 * fade})`);
+        grad.addColorStop(0.45, `rgba(198, 168, 255, ${0.3 * fade})`);
+        grad.addColorStop(1, "rgba(120, 90, 220, 0)");
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = (10 + Math.sin(t * 2) * 2) * view.scale;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(cxr, cyr);
+        ctx.bezierCurveTo(
+          cxr + side * view.w * 0.14,
+          cyr - view.h * 0.32,
+          cxr + side * view.w * 0.34,
+          cyr + view.h * 0.26,
+          cxr + side * view.w * 0.56,
+          cyr - view.h * 0.04,
+        );
+        ctx.stroke();
+        ctx.strokeStyle = `rgba(255, 255, 255, ${0.28 * fade})`;
+        ctx.lineWidth = 2.4 * view.scale;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Closing burst when the volley is spent.
+    if (cosmos.time > cosmos.duration - 0.55) {
+      const k = clamp((cosmos.time - (cosmos.duration - 0.55)) / 0.55, 0, 1);
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      const cx = view.w / 2;
+      const cy = view.h / 2;
+      const rays = 26;
+      for (let i = 0; i < rays; i += 1) {
+        const a = (i / rays) * TAU + t * 0.15;
+        const len = Math.max(view.w, view.h) * 0.62 * k;
+        ctx.strokeStyle = `rgba(214, 190, 255, ${0.5 * (1 - k)})`;
+        ctx.lineWidth = (i % 4 === 0 ? 2.6 : 1.1) * (1 - k * 0.4);
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * len * 0.12, cy + Math.sin(a) * len * 0.12);
+        ctx.lineTo(cx + Math.cos(a) * len, cy + Math.sin(a) * len);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
   }
 
   function updateMemoSprite(dt) {
-    // Ultimate pulses of true damage.
-    if (S.cyrenePulses && S.cyrenePulses.length) {
-      for (let i = S.cyrenePulses.length - 1; i >= 0; i -= 1) {
-        S.cyrenePulses[i] -= dt;
-        if (S.cyrenePulses[i] > 0) continue;
-        S.cyrenePulses.splice(i, 1);
-        const sprite = S.memoSprite;
-        const team = sprite ? sprite.team : red ? red.team : "red";
-        const owner = sprite ? sprite.owner : null;
-        const cx = sprite ? sprite.x : camera.x;
-        const cy = sprite ? sprite.y : camera.y;
-        spawnRing(cx, cy, 20 * view.scale, 460 * view.scale, 0.85, "255, 196, 236", 3);
-        for (const victim of enemyUnitsOf(team)) {
-          const angle = Math.atan2(victim.y - cy, victim.x - cx);
-          damageFighter(victim, 17, angle, "ultimate", owner);
-          spawnRing(victim.x, victim.y, victim.r * 0.3, victim.r * 4.2, 0.4, "255, 214, 245", 2);
-        }
-        S.shake = Math.max(S.shake, 13);
-        S.screenFlash = Math.max(S.screenFlash, 0.18);
-        S.screenFlashRgb = "255, 196, 236";
-      }
-    }
-
     const sprite = S.memoSprite;
     if (!sprite) return;
     sprite.life -= dt;
@@ -6977,12 +7239,16 @@
             shot.type === "dismantle" ||
             shot.type === "reversal";
           const projectileKind =
-            shot.type === "purple" || shot.type === "unlimited"
+            shot.type === "purple" || shot.type === "unlimited" || shot.type === "caladbolg"
               ? "ultimate"
               : isTechnique
                 ? "technique"
                 : "ranged";
           const landed = damageFighter(target, shot.damage, shot.angle, projectileKind, shot.owner);
+          if (shot.type === "caladbolg" && !shot.exploded) {
+            shot.exploded = true;
+            caladbolgImpact(target.x, target.y, shot.owner);
+          }
           spawnBurst(shot.x, shot.y, shot.palette, 12, 140);
           spawnRing(shot.x, shot.y, shot.r, shot.r * 5.5, 0.35, shot.palette.rgb, 1.5);
 
@@ -7123,6 +7389,11 @@
       }
 
       if (alive) keep.push(shot);
+      else if (shot.type === "caladbolg" && !shot.exploded) {
+        // A miss still detonates where the arrow ran out.
+        shot.exploded = true;
+        caladbolgImpact(shot.x, shot.y, shot.owner);
+      }
     }
 
     projectiles = keep;
@@ -7951,9 +8222,9 @@
     echoes = [];
     bolts = [];
     S.zones = [];
-    S.ubw = null;
-    S.memoSprite = null;
-    S.cyrenePulses = [];
+   S.memoSprite = null;
+    S.cyreneCosmos = null;
+    S.starArrows = [];
     S.sigFx = [];
   }
 
@@ -8663,7 +8934,7 @@
       fireTechniqueProjectile(red, aimTarget, "purple");
     } else {
       const mob = hordeNearestMob(560 * scale, red);
-      if (mob && red.charId === "archer") castUnlimitedBladeWorks(red, mob);
+      if (mob && red.charId === "archer") castCaladbolg(red, mob);
       else if (mob && red.charId === "volt") castExcalibur(red, mob);
       else if (mob && red.charId === "umbra") castAcheronFourPhases(red, mob);
       else if (mob && red.charId === "cyrene") castCyreneUltimate(red, mob);
@@ -9033,9 +9304,9 @@
     echoes = [];
     bolts = [];
     S.zones = [];
-    S.ubw = null;
-    S.memoSprite = null;
-    S.cyrenePulses = [];
+   S.memoSprite = null;
+    S.cyreneCosmos = null;
+    S.starArrows = [];
     S.sigFx = [];
 
     if (UI.blackFlash) {
@@ -9718,7 +9989,7 @@
     }
     if (char.id !== "umbra") showSkillToast(char, ultimate.name, "终结");
     triggerImpactLines(me.palette.rgb, 0.85);
-    if (char.id === "archer") castUnlimitedBladeWorks(me, blue);
+    if (char.id === "archer") castCaladbolg(me, blue);
     else if (char.id === "volt") castExcalibur(me, blue);
     else if (char.id === "umbra") castAcheronUltimate(me, blue);
     else if (char.id === "cyrene") castCyreneUltimate(me, blue);
@@ -10414,7 +10685,7 @@
       setPveHint(`充能未满：${Math.floor(me.meter)} / ${me.meterMax}`, 1.2);
       return;
     }
-    castUltimate(me, target);
+    castUltimate(me, target, "ultimate");
     setPveHint(char.ultimate?.name || "终结技", 0.8);
     updatePvePanel();
   }
@@ -11714,8 +11985,8 @@
     }
     updateSignatureFx(dt);
     updateZones(dt);
-    updateUwb(dt);
     updateMemoSprite(dt);
+    updateStarArrows(dt);
   }
 
   function updateFighterTrails(dt) {
@@ -12011,6 +12282,144 @@
       ctx.save();
       ctx.globalCompositeOperation = "lighter";
       ctx.fillStyle = `rgba(255, 36, 62, ${0.035 + 0.022 * Math.sin(t * 8)})`;
+      ctx.fillRect(0, 0, view.w, view.h);
+      ctx.restore();
+    } else if (domain.type === "ubw") {
+      /* 无限剑制 — a burnt dusk horizon behind a hill of planted swords. */
+      const horizonY = pf.y + pf.h * 0.6;
+      const scale = view.scale;
+
+      // Sky: dark ember at the top burning down to gold at the horizon.
+      const sky = ctx.createLinearGradient(0, pf.y, 0, horizonY);
+      sky.addColorStop(0, "rgba(42, 9, 6, 0.95)");
+      sky.addColorStop(0.34, "rgba(104, 27, 12, 0.93)");
+      sky.addColorStop(0.68, "rgba(186, 72, 22, 0.9)");
+      sky.addColorStop(0.88, "rgba(240, 132, 44, 0.9)");
+      sky.addColorStop(1, "rgba(255, 196, 96, 0.94)");
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, pf.y, view.w, horizonY - pf.y);
+
+      // The enormous low sun sitting on the horizon.
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      const sunR = Math.min(pf.w, pf.h) * 0.2;
+      const sun = ctx.createRadialGradient(cx, horizonY, 0, cx, horizonY, sunR * 3.4);
+      sun.addColorStop(0, "rgba(255, 250, 226, 0.96)");
+      sun.addColorStop(0.12, "rgba(255, 226, 148, 0.86)");
+      sun.addColorStop(0.36, "rgba(255, 146, 52, 0.4)");
+      sun.addColorStop(0.7, "rgba(198, 62, 12, 0.14)");
+      sun.addColorStop(1, "rgba(150, 32, 4, 0)");
+      ctx.fillStyle = sun;
+      ctx.fillRect(0, pf.y, view.w, horizonY - pf.y + pf.h * 0.1);
+      ctx.fillStyle = "rgba(255, 244, 208, 0.72)";
+      ctx.beginPath();
+      ctx.ellipse(cx, horizonY - sunR * 0.06, sunR * 0.92, sunR * 0.3, 0, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+
+      // Ground: burnt earth falling away into darkness.
+      const ground = ctx.createLinearGradient(0, horizonY, 0, pf.y + pf.h);
+      ground.addColorStop(0, "rgba(120, 62, 26, 0.94)");
+      ground.addColorStop(0.4, "rgba(62, 30, 14, 0.97)");
+      ground.addColorStop(1, "rgba(14, 6, 4, 0.995)");
+      ctx.fillStyle = ground;
+      ctx.fillRect(0, horizonY, view.w, pf.h - (horizonY - pf.y));
+
+      // Rolling hills silhouette against the sun.
+      ctx.beginPath();
+      ctx.moveTo(0, horizonY + 6);
+      for (let i = 0; i <= 18; i += 1) {
+        const x = (i / 18) * pf.w;
+        const y = horizonY + 4 + Math.sin(i * 0.9 + 1.4) * 13 + Math.sin(i * 2.1) * 5;
+        ctx.lineTo(x, y);
+      }
+      ctx.lineTo(pf.w, pf.y + pf.h);
+      ctx.lineTo(0, pf.y + pf.h);
+      ctx.closePath();
+      ctx.fillStyle = "rgba(44, 20, 9, 0.88)";
+      ctx.fill();
+
+      // Sword field: deterministic placement, larger toward the viewer.
+      ctx.save();
+      for (let i = 0; i < 66; i += 1) {
+        const depth = (i % 11) / 10;
+        const sx = ((i * 137.7) % pf.w);
+        const baseY = horizonY + 12 + depth * (pf.h - (horizonY - pf.y)) * 0.94;
+        const len = (14 + depth * 68) * scale;
+        const tilt = (((i * 37) % 100) - 50) / 340;
+        ctx.save();
+        ctx.translate(sx, baseY);
+        ctx.rotate(tilt);
+        ctx.globalAlpha = fade * (0.18 + depth * 0.55);
+        ctx.strokeStyle = "rgba(246, 226, 202, 0.9)";
+        ctx.lineWidth = 0.8 + depth * 1.7;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, -len);
+        ctx.stroke();
+        ctx.lineWidth = 0.7 + depth;
+        ctx.beginPath();
+        ctx.moveTo(-len * 0.13, -len * 0.76);
+        ctx.lineTo(len * 0.13, -len * 0.76);
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.restore();
+
+      // Hovering gears adrift in the burning sky.
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      for (let i = 0; i < 5; i += 1) {
+        const gx = cx + Math.cos(t * 0.05 + i * 1.7) * pf.w * (0.18 + i * 0.075);
+        const gy = pf.y + pf.h * (0.05 + (i % 3) * 0.08);
+        const gr = (15 + (i % 4) * 9) * scale;
+        ctx.strokeStyle = `rgba(255, 172, 106, ${0.11 + (i % 3) * 0.05})`;
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.arc(gx, gy, gr, 0, TAU);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(gx, gy, gr * 0.56, 0, TAU);
+        ctx.stroke();
+        for (let k = 0; k < 8; k += 1) {
+          const a = (k / 8) * TAU + t * 0.1 * (i % 2 ? 1 : -1);
+          ctx.beginPath();
+          ctx.moveTo(gx + Math.cos(a) * gr, gy + Math.sin(a) * gr);
+          ctx.lineTo(gx + Math.cos(a) * gr * 1.24, gy + Math.sin(a) * gr * 1.24);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+
+      // Embers drifting upward off the field.
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      for (let i = 0; i < 30; i += 1) {
+        const seed = i * 53.9;
+        const ex = (seed * 19.1 + Math.sin(t * 0.6 + i) * 26) % pf.w;
+        const ey = pf.y + pf.h - ((seed * 11.3 + t * (26 + (i % 6) * 12)) % pf.h);
+        ctx.globalAlpha = fade * (0.16 + (i % 4) * 0.06);
+        ctx.fillStyle = i % 3 === 0 ? "#ffe6bc" : "#ff9a58";
+        ctx.beginPath();
+        ctx.arc(ex, ey, (0.7 + (i % 3) * 0.5) * scale, 0, TAU);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      ctx.save();
+      ctx.font = `800 ${Math.round(58 * scale)}px "Microsoft YaHei", sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "rgba(255, 206, 152, 0.16)";
+      ctx.fillText(domain.name, cx, pf.y + pf.h * 0.36);
+      ctx.font = `600 ${Math.round(10 * scale)}px "Bahnschrift", sans-serif`;
+      ctx.fillStyle = "rgba(255, 226, 190, 0.42)";
+      ctx.fillText("UNLIMITED BLADE WORKS", cx, pf.y + pf.h * 0.44);
+      ctx.restore();
+
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      ctx.fillStyle = `rgba(255, 150, 74, ${0.028 + 0.018 * Math.sin(t * 6)})`;
       ctx.fillRect(0, 0, view.w, view.h);
       ctx.restore();
     } else if (domain.type === "acheron") {
@@ -12518,6 +12927,58 @@
       // A malformed shot must never break the whole frame.
       if (!Number.isFinite(shot.x) || !Number.isFinite(shot.y)) continue;
       const palette = shot.palette || CHARACTERS.frost.palette;
+      if (shot.type === "caladbolg") {
+        // 伪·螺旋剑 — a spinning drill arrow trailed by twisted light.
+        ctx.globalCompositeOperation = "lighter";
+        // Long trail.
+        for (let i = shot.trail.length - 1; i > 0; i -= 1) {
+          const a = shot.trail[i];
+          const b = shot.trail[i - 1];
+          const k = 1 - i / shot.trail.length;
+          ctx.strokeStyle = `rgba(186, 140, 255, ${0.55 * k})`;
+          ctx.lineWidth = (1 + k * 4.5) * view.scale;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+        }
+        ctx.save();
+        ctx.translate(shot.x, shot.y);
+        ctx.rotate(shot.angle);
+        // Drill body.
+        const grad = ctx.createLinearGradient(-shot.r * 5, 0, shot.r * 2, 0);
+        grad.addColorStop(0, "rgba(120, 60, 220, 0)");
+        grad.addColorStop(0.45, "rgba(154, 92, 255, 0.75)");
+        grad.addColorStop(1, "rgba(255, 255, 255, 0.98)");
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(shot.r * 2.2, 0);
+        ctx.lineTo(-shot.r * 0.8, -shot.r * 1.1);
+        ctx.lineTo(-shot.r * 5, 0);
+        ctx.lineTo(-shot.r * 0.8, shot.r * 1.1);
+        ctx.closePath();
+        ctx.fill();
+        // Spiral arms winding around the head.
+        const spin = shot.age * 22;
+        ctx.strokeStyle = "rgba(214, 176, 255, 0.9)";
+        ctx.lineWidth = 1.6 * view.scale;
+        for (let arm = 0; arm < 3; arm += 1) {
+          ctx.beginPath();
+          for (let s = 0; s <= 16; s += 1) {
+            const k = s / 16;
+            const radius = shot.r * (1.9 - k * 1.15);
+            const a = spin + arm * (TAU / 3) + k * 4.4;
+            const px = -shot.r * 1.6 + k * shot.r * 3.4;
+            const py = Math.sin(a) * radius;
+            if (s === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.stroke();
+        }
+        ctx.restore();
+        continue;
+      }
       if (shot.type === "hound") {
         // 赤原猎犬 — a projected arrow with a hot red core.
         ctx.globalCompositeOperation = "lighter";
@@ -13779,6 +14240,7 @@
       drawRings();
       drawParticles();
       drawMemoSprite(t);
+      drawStarArrows();
       drawFloaters();
       drawHollow(t);
       if (S.mode === "training") drawTrainingOverlay(t);
@@ -13787,7 +14249,7 @@
 
     if (S.acheron && S.acheron.active) drawAcheronCinematic(t);
     drawHollowOverlay(t);
-    drawUwbOverlay(t);
+    drawCyreneCosmos(t);
 
     if (S.impactLines > 0) {
       const power = Math.min(1, S.impactLines);
@@ -14732,7 +15194,7 @@
   function abilityForChant(event) {
     const words = (event.words || []).join("");
     if (event.tag === "领域咏唱") return "domain.open";
-    if (event.tag === "终结咏唱") return event.caster?.charId === "archer" ? "archer.ubw" : "cyrene.ultimate";
+    if (event.tag === "终结咏唱") return event.caster?.charId === "archer" ? "archer.caladbolg" : "cyrene.ultimate";
     if (event.tag === "结界") return "cyrene.field";
     if (event.tag === "投影") return "archer.hound";
     if (event.tag === "虚式") return "gojo.purple";
@@ -14741,7 +15203,7 @@
     if (words.includes("解")) return "sukuna.dismantle";
     if (words.includes("竈") || words.includes("開")) return "sukuna.fire";
     if (words.includes("偏光") || words.includes("表里")) return "gojo.purple";
-    if (words.includes("剑制")) return "archer.ubw";
+    if (words.includes("剑制")) return "domain.open";
     if (words.includes("猎犬")) return "archer.hound";
     if (words.includes("乐土")) return "cyrene.field";
     if (words.includes("誓约") || words.includes("诗的")) return "cyrene.ultimate";

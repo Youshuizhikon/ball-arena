@@ -29,6 +29,7 @@ window.BALL_ARENA_SFX_BANK = {
   sukunaFire: "./audio/impact-big.mp3",
   sukunaSummon: "./audio/dark-sweep.mp3",
   archerHound: "./audio/sword-whoosh.mp3",
+  archerCaladbolg: "./audio/impact-big.mp3",
   archerUbw: "./audio/domain-riser.mp3",
   archerRhoAias: "./audio/magic-transition.mp3",
   cyreneField: "./audio/magic-transition.mp3",

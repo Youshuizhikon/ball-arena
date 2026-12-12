@@ -89,6 +89,7 @@
         sukunaFire: make("sukunaFire", 0.56),
         sukunaSummon: make("sukunaSummon", 0.52),
         archerHound: make("archerHound", 0.48),
+        archerCaladbolg: make("archerCaladbolg", 0.62),
         archerUbw: make("archerUbw", 0.6),
         archerRhoAias: make("archerRhoAias", 0.5),
         cyreneField: make("cyreneField", 0.52),
@@ -181,6 +182,11 @@
       if (ability === "archer.hound") {
         this.playVoice("voiceArcherHound");
         this.skill("archerHound", 0.55, 0);
+        return true;
+      }
+      if (ability === "archer.caladbolg") {
+        this.playVoice("voiceArcherHound");
+        this.skill("archerCaladbolg", 1.1, 0);
         return true;
       }
       if (ability === "archer.ubw") {
@@ -353,8 +359,14 @@
     domain(charId = "blaze") {
       if (!this.enabled) return;
       if (!this.throttle("domain", 900)) return;
-      this.playVoice(charId === "frost" ? "voiceGojoDomain" : "voiceSukunaDomain");
-      if (charId === "frost") {
+      const domainVoice =
+        charId === "frost"
+          ? "voiceGojoDomain"
+          : charId === "archer"
+            ? "voiceArcherUbw"
+            : "voiceSukunaDomain";
+      this.playVoice(domainVoice);
+      if (charId === "frost" || charId === "archer") {
         if (this.playHowl("beam")) {
           this.playHowl("domain", 0.28);
           this.playHowl("impact", 3.15);

@@ -6764,9 +6764,9 @@
 
         if (hitTarget) {
           const angle = Math.atan2(target.y - arrow.y, target.x - arrow.x);
-          damageFighter(target, arrow.damage, angle, "ultimate", arrow.owner);
+          // A 28-arrow volley must not stack full ultimate-class feedback.
+          damageFighter(target, arrow.damage, angle, "ultimate", arrow.owner, { light: true });
         }
-        S.shake = Math.max(S.shake, 3.4);
       }
     }
     S.starArrows = S.starArrows.filter((arrow) => !arrow.done && arrow.life > 0);
@@ -7772,7 +7772,7 @@
     }
   }
 
-  function damageFighter(target, baseDamage, angle, kind, source = null) {
+  function damageFighter(target, baseDamage, angle, kind, source = null, options = null) {
     if (!target || target.dead || S.phase !== "battle") return false;
     // Dodge i-frames: a well-timed dash cancels the hit entirely.
     if ((target.invulnTimer || 0) > 0 && kind !== "domain") {
@@ -7916,12 +7916,26 @@
       });
     }
 
-    const shakeBase = kind === "ultimate" ? 10 : kind === "melee" ? 8.2 : kind === "chain" ? 3.2 : kind === "domain" ? 2.2 : 4.4;
-    S.shake = Math.min(19, S.shake + shakeBase);
+    const light = !!(options && options.light);
+    const shakeBase = light
+      ? 1.1
+      : kind === "ultimate"
+        ? 10
+        : kind === "melee"
+          ? 8.2
+          : kind === "chain"
+            ? 3.2
+            : kind === "domain"
+              ? 2.2
+              : 4.4;
+    S.shake = Math.min(light ? 5 : 19, S.shake + shakeBase);
 
     // Hitstop scales with the weight of the blow, so light taps stay snappy.
-    const stopBase =
-      kind === "blackFlash"
+    // Rapid multi-hit sources opt out entirely, otherwise the stop is refreshed
+    // every hit and the whole sequence turns into a stutter.
+    const stopBase = light
+      ? 0
+      : kind === "blackFlash"
         ? 0.13
         : kind === "ultimate"
           ? 0.095
@@ -7939,20 +7953,25 @@
     }
 
     // Directional camera kick along the hit vector.
-    const kick =
-      (kind === "blackFlash" ? 9.5 : kind === "ultimate" ? 7.4 : kind === "melee" ? 5 : 3) *
-      view.scale *
-      enrage;
-    S.shakeDirX = Math.cos(angle);
-    S.shakeDirY = Math.sin(angle);
-    S.shakeDirStrength = Math.max(S.shakeDirStrength, kick);
+    const kick = light
+      ? 0
+      : (kind === "blackFlash" ? 9.5 : kind === "ultimate" ? 7.4 : kind === "melee" ? 5 : 3) *
+        view.scale *
+        enrage;
+    if (kick > 0) {
+      S.shakeDirX = Math.cos(angle);
+      S.shakeDirY = Math.sin(angle);
+      S.shakeDirStrength = Math.max(S.shakeDirStrength, kick);
+    }
 
     // Squash the victim along the hit axis.
-    target.squash = Math.min(0.4, (target.squash || 0) + 0.2 + damage * 0.0015);
+    target.squash = light
+      ? Math.min(0.12, (target.squash || 0) + 0.05)
+      : Math.min(0.4, (target.squash || 0) + 0.2 + damage * 0.0015);
     target.squashAngle = angle;
 
     // Heavy blows drop into a short slow-motion beat.
-    if (kind === "blackFlash" || kind === "ultimate") {
+    if (!light && (kind === "blackFlash" || kind === "ultimate")) {
       if (S.slowmo < 0.16) {
         S.slowmo = 0.2;
         S.slowmoScale = 0.32;

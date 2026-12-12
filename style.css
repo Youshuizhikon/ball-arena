@@ -5944,3 +5944,140 @@ body.is-training .auto-badge .live-dot {
     transition-duration: 0.001ms !important;
   }
 }
+
+/* ---------------------------------------------------------------------------
+   Skill showcase (cinematic demo overlay)
+   --------------------------------------------------------------------------- */
+.showcase-card {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 14px 18px;
+  pointer-events: none;
+  z-index: 24;
+}
+
+.showcase-card[hidden] {
+  display: none;
+}
+
+.showcase-bar {
+  display: block;
+  height: 18px;
+  background: linear-gradient(90deg, rgba(6, 9, 18, 0.94), rgba(8, 12, 24, 0.7));
+  border-radius: 2px;
+  transform: scaleX(0);
+  opacity: 0;
+}
+
+.showcase-card.is-in .showcase-bar--top,
+.showcase-card.is-in .showcase-bar--bottom {
+  animation: showcaseBarIn 520ms cubic-bezier(0.16, 0.84, 0.24, 1) forwards;
+}
+
+.showcase-card.is-in .showcase-bar--bottom {
+  animation-delay: 90ms;
+}
+
+.showcase-copy {
+  align-self: center;
+  margin-top: auto;
+  margin-bottom: auto;
+  text-align: center;
+  opacity: 0;
+  transform: translateY(14px) scale(0.96);
+}
+
+.showcase-card.is-in .showcase-copy {
+  animation: showcaseCopyIn 620ms cubic-bezier(0.16, 0.84, 0.24, 1) 140ms forwards;
+}
+
+.showcase-kicker {
+  display: block;
+  color: var(--accent-hot, #ffb267);
+  font-family: var(--font-display);
+  font-size: 10px;
+  letter-spacing: 0.42em;
+  text-transform: uppercase;
+}
+
+.showcase-title {
+  display: block;
+  margin-top: 6px;
+  color: #fff;
+  font-family: "Microsoft YaHei", var(--font-display), sans-serif;
+  font-size: clamp(22px, 3.4vw, 40px);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-shadow: 0 0 32px rgba(var(--accent-rgb, 255, 92, 103), 0.55), 0 4px 18px rgba(0, 0, 0, 0.72);
+}
+
+@keyframes showcaseBarIn {
+  from {
+    transform: scaleX(0);
+    opacity: 0;
+  }
+  to {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+}
+
+@keyframes showcaseCopyIn {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.training-action--showcase {
+  border-color: rgba(255, 178, 103, 0.42);
+  color: #ffd9ae;
+}
+
+.training-action--showcase:hover {
+  border-color: rgba(255, 178, 103, 0.8);
+  box-shadow: 0 0 18px rgba(255, 178, 103, 0.22);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .showcase-card.is-in .showcase-bar--top,
+  .showcase-card.is-in .showcase-bar--bottom,
+  .showcase-card.is-in .showcase-copy {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Defensive / lock-on skill buttons */
+.training-skill--dodge {
+  border-color: rgba(120, 220, 255, 0.32);
+}
+
+.training-skill--guard {
+  border-color: rgba(255, 196, 236, 0.32);
+}
+
+.training-skill--lock {
+  border-color: rgba(255, 220, 140, 0.3);
+}
+
+.training-skill--dodge kbd,
+.training-skill--guard kbd,
+.training-skill--lock kbd {
+  min-width: 30px;
+  font-size: 8px;
+}
+
+.training-skill--dodge:hover,
+.training-skill--guard:hover,
+.training-skill--lock:hover {
+  box-shadow: 0 0 16px rgba(140, 200, 255, 0.16);
+}

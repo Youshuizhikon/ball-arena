@@ -51,6 +51,9 @@
             preload: true,
             html5: true,
             pool: 8,
+            // A missing voice clip must stay silent instead of throwing.
+            onloaderror: () => {},
+            onplayerror: () => {},
           });
         } catch (_) {
           return null;
@@ -74,6 +77,10 @@
         voiceGojoHe: make("voiceGojoHe", 0.92),
         voiceGojoPurple: make("voiceGojoPurple", 0.94),
         voiceSukunaFuga: make("voiceSukunaFuga", 0.94),
+        voiceArcherHound: make("voiceArcherHound", 0.94),
+        voiceArcherUbw: make("voiceArcherUbw", 0.96),
+        voiceCyreneField: make("voiceCyreneField", 0.94),
+        voiceCyreneUltimate: make("voiceCyreneUltimate", 0.95),
         gojoCang: make("gojoCang", 0.45),
         gojoHe: make("gojoHe", 0.55),
         gojoPurple: make("gojoPurple", 0.52),
@@ -81,6 +88,12 @@
         sukunaDismantle: make("sukunaDismantle", 0.45),
         sukunaFire: make("sukunaFire", 0.56),
         sukunaSummon: make("sukunaSummon", 0.52),
+        archerHound: make("archerHound", 0.48),
+        archerUbw: make("archerUbw", 0.6),
+        archerRhoAias: make("archerRhoAias", 0.5),
+        cyreneField: make("cyreneField", 0.52),
+        cyreneUltimate: make("cyreneUltimate", 0.58),
+        cyreneGuard: make("cyreneGuard", 0.5),
         chant: make("chant", 0.34),
         saberCharge: make("saberCharge", 0.4),
       };
@@ -163,6 +176,34 @@
       }
       if (ability === "sukuna.pierce") {
         this.skill("sukunaDismantle", 0.5, 150);
+        return true;
+      }
+      if (ability === "archer.hound") {
+        this.playVoice("voiceArcherHound");
+        this.skill("archerHound", 0.55, 0);
+        return true;
+      }
+      if (ability === "archer.ubw") {
+        this.playVoice("voiceArcherUbw");
+        this.skill("archerUbw", 2.4, 0);
+        return true;
+      }
+      if (ability === "archer.rhoaias") {
+        this.skill("archerRhoAias", 0.7, 0);
+        return true;
+      }
+      if (ability === "cyrene.field") {
+        this.playVoice("voiceCyreneField");
+        this.skill("cyreneField", 0.9, 0);
+        return true;
+      }
+      if (ability === "cyrene.ultimate") {
+        this.playVoice("voiceCyreneUltimate");
+        this.skill("cyreneUltimate", 2.4, 0);
+        return true;
+      }
+      if (ability === "cyrene.guard") {
+        this.skill("cyreneGuard", 0.6, 0);
         return true;
       }
       return false;

@@ -1,0 +1,690 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>装饰层测试 · 宿傩 / 五条悟 · BALL ARENA</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #05070e;
+    overflow: hidden;
+  }
+  canvas {
+    display: block;
+    width: 1200px;
+    height: 700px;
+  }
+  /* 供 --dump-dom / 自动化验收读取自检结果，视觉上不占位 */
+  #status {
+    position: absolute;
+    left: -9999px;
+    top: 0;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+</style>
+</head>
+<body>
+<canvas id="stage" width="1200" height="700"></canvas>
+<div id="status">BOOT</div>
+
+<!-- 参考模块：用来验证本模块不会覆盖已注册的 archer / cyrene 键。 -->
+<script src="./character-render.js"></script>
+<script>
+  // 在加载本模块之前抓住参考模块注册的两个渲染器，用来做「不覆盖」回归检查。
+  window.__REFERENCE_RENDERERS__ = {
+    archer: window.BallArenaRenderers && window.BallArenaRenderers.archer,
+    cyrene: window.BallArenaRenderers && window.BallArenaRenderers.cyrene,
+    ready: !!(window.BallArenaRenderers && window.BallArenaRenderers.__ready)
+  };
+</script>
+<script src="./character-render-blaze-frost.js"></script>
+<script>
+(function () {
+  "use strict";
+
+  var W = 1200;
+  var H = 700;
+  var TAU = Math.PI * 2;
+  var BALL_R = 38;
+  var BUDGET = 130;
+
+  var canvas = document.getElementById("stage");
+  var ctx = canvas.getContext("2d", { alpha: false });
+  var statusEl = document.getElementById("status");
+
+  /* ───────────────── 角色配置（与 characters/blaze.js、characters/frost.js 的 palette 对齐） ───────────────── */
+
+  var PALETTES = {
+    blaze: {
+      light: "#ffe8da",
+      hot: "#ff8d68",
+      color: "#e63f53",
+      deep: "#4d0715",
+      rgb: "230, 63, 83"
+    },
+    frost: {
+      light: "#effeff",
+      hot: "#9feeff",
+      color: "#58cfff",
+      deep: "#172e91",
+      rgb: "88, 207, 255"
+    }
+  };
+
+  var META = {
+    blaze: {
+      name: "宿傩 / SUKUNA",
+      meterLabel: "咒力",
+      meterMax: 100,
+      glyph: "呪",
+      accent: "230, 63, 83",
+      labelColor: "rgba(255, 168, 150, 0.95)"
+    },
+    frost: {
+      name: "五条悟 / GOJO",
+      meterLabel: "咒力",
+      meterMax: 100,
+      glyph: "悟",
+      accent: "88, 207, 255",
+      labelColor: "rgba(178, 236, 255, 0.95)"
+    }
+  };
+
+  // 每角色 2×2 共 4 个示例：不同 t / action / meterPct。
+  var CASES = [
+    { charId: "blaze", t: 1.4, meterPct: 0, action: "idle" },
+    { charId: "blaze", t: 4.8, meterPct: 55, action: "windup", speedRatio: 0.3, velocityAngle: -0.5 },
+    { charId: "blaze", t: 8.2, meterPct: 100, action: "attack", speedRatio: 0.72, velocityAngle: -0.9 },
+    { charId: "blaze", t: 12.6, meterPct: 72, action: "cast", speedRatio: 0.25, velocityAngle: -0.2 },
+    { charId: "frost", t: 2.2, meterPct: 8, action: "idle" },
+    { charId: "frost", t: 6.1, meterPct: 64, action: "windup", speedRatio: 0.2, velocityAngle: 0.3 },
+    { charId: "frost", t: 9.4, meterPct: 100, action: "attack", speedRatio: 0.65, velocityAngle: 0.9 },
+    { charId: "frost", t: 13.7, meterPct: 88, action: "cast", speedRatio: 0.3, velocityAngle: 0.2 }
+  ];
+
+  var LAYOUT = {
+    leftX: [150, 450],
+    rightX: [750, 1050],
+    rows: [250, 510],
+    cardW: 252,
+    cardH: 224
+  };
+
+  /* ───────────────── 自检：ctx 调用计数 + 外部状态污染检测 ───────────────── */
+
+  function createCounter(target) {
+    var count = 0;
+    var active = false;
+    var depth = 0;
+
+    function wrapGradient(grad) {
+      if (!grad || typeof grad !== "object" || typeof grad.addColorStop !== "function") return grad;
+      if (!Object.prototype.hasOwnProperty.call(grad, "__counted")) {
+        var original = grad.addColorStop;
+        grad.__counted = true;
+        grad.addColorStop = function () {
+          if (active) count += 1;
+          return original.apply(grad, arguments);
+        };
+      }
+      return grad;
+    }
+
+    var proxy = new Proxy(target, {
+      get: function (obj, prop) {
+        var value = obj[prop];
+        if (typeof value === "function") {
+          return function () {
+            var name = String(prop);
+            if (active) count += 1;
+            if (name === "save") depth += 1;
+            else if (name === "restore") depth -= 1;
+            var result = value.apply(obj, arguments);
+            if (name === "createLinearGradient" || name === "createRadialGradient" || name === "createPattern") {
+              return wrapGradient(result);
+            }
+            return result;
+          };
+        }
+        return value;
+      },
+      set: function (obj, prop, value) {
+        if (active) count += 1;
+        obj[prop] = value;
+        return true;
+      }
+    });
+
+    return {
+      ctx: proxy,
+      begin: function () { count = 0; depth = 0; active = true; },
+      end: function () { active = false; return count; },
+      depth: function () { return depth; }
+    };
+  }
+
+  var STATE_KEYS = [
+    "globalCompositeOperation", "globalAlpha", "lineWidth", "lineCap", "lineJoin",
+    "lineDashOffset", "strokeStyle", "fillStyle", "shadowBlur", "shadowColor", "font",
+    "textAlign", "textBaseline", "miterLimit"
+  ];
+
+  function snapshotState() {
+    var out = {};
+    for (var i = 0; i < STATE_KEYS.length; i += 1) out[STATE_KEYS[i]] = String(ctx[STATE_KEYS[i]]);
+    // 虚线模式也必须还原，否则会污染后续绘制。
+    out.__lineDash = typeof ctx.getLineDash === "function" ? ctx.getLineDash().join(",") : "";
+    return out;
+  }
+
+  function snapshotTransform() {
+    if (typeof ctx.getTransform !== "function") return "";
+    var m = ctx.getTransform();
+    return [m.a, m.b, m.c, m.d, m.e, m.f].join(",");
+  }
+
+  function snapshotFields(obj) {
+    if (!obj || typeof obj !== "object") return "";
+    var keys = Object.keys(obj).sort();
+    var out = [];
+    for (var i = 0; i < keys.length; i += 1) {
+      var value = obj[keys[i]];
+      out.push(keys[i] + ":" + (value && typeof value === "object" ? "obj" : String(value)));
+    }
+    return out.join("|");
+  }
+
+  var counter = createCounter(ctx);
+  var errors = [];
+  var stateLeaks = [];
+  var transformLeaks = [];
+  var depthLeaks = [];
+  var mutationLeaks = [];
+  var budgetOver = [];
+  var guardFailures = [];
+  var opStats = { blaze: 0, frost: 0 };
+  var opSum = { blaze: 0, frost: 0 };
+  var opSeen = { blaze: 0, frost: 0 };
+  var frameOps = [];
+
+  function runRenderer(charId, fighter, api, t) {
+    var renderers = window.BallArenaRenderers || {};
+    var fn = renderers[charId];
+    if (typeof fn !== "function") {
+      errors.push("缺少渲染器: " + charId);
+      return 0;
+    }
+    var stateBefore = snapshotState();
+    var transformBefore = snapshotTransform();
+    var fighterBefore = snapshotFields(fighter);
+    var apiBefore = snapshotFields(api);
+
+    counter.begin();
+    try {
+      fn(counter.ctx, fighter, t, api);
+    } catch (err) {
+      errors.push(charId + " 抛异常: " + (err && err.message ? err.message : String(err)));
+    }
+    var ops = counter.end();
+
+    var depth = counter.depth();
+    if (depth !== 0) depthLeaks.push(charId + " save/restore 不平衡 (depth=" + depth + ")");
+
+    var stateAfter = snapshotState();
+    for (var key in stateBefore) {
+      if (stateBefore[key] !== stateAfter[key]) stateLeaks.push(charId + "." + key);
+    }
+    if (transformBefore !== snapshotTransform()) transformLeaks.push(charId + ".transform");
+    if (fighterBefore !== snapshotFields(fighter)) mutationLeaks.push(charId + ".fighter");
+    if (apiBefore !== snapshotFields(api)) mutationLeaks.push(charId + ".api");
+    if (ops > BUDGET) budgetOver.push(charId + "=" + ops + ">" + BUDGET);
+
+    opSum[charId] += ops;
+    opSeen[charId] += 1;
+    if (ops > opStats[charId]) opStats[charId] = ops;
+    frameOps.push({ charId: charId, t: t, ops: ops });
+    return ops;
+  }
+
+  /* ───────────────── 防御性冒烟测试 ─────────────────
+   * 用一张不挂到页面上的离屏画布，把所有「缺字段 / 非法数值 / 死亡 / 未知 action」的输入都打一遍：
+   * 任何一次抛异常都算失败。这些调用不进入主画布，也不参与 ops 计数。 */
+
+  var probeCanvas = document.createElement("canvas");
+  probeCanvas.width = 96;
+  probeCanvas.height = 96;
+  var probeCtx = probeCanvas.getContext("2d", { alpha: false });
+
+  function probe(label, fn) {
+    try {
+      fn();
+    } catch (err) {
+      guardFailures.push(label + ": " + (err && err.message ? err.message : String(err)));
+    }
+  }
+
+  function runGuardSuite() {
+    var renderers = window.BallArenaRenderers || {};
+    var ids = ["blaze", "frost", "sukuna", "gojo"];
+    for (var i = 0; i < ids.length; i += 1) {
+      var id = ids[i];
+      var fn = renderers[id];
+      if (typeof fn !== "function") {
+        guardFailures.push("缺少渲染器: " + id);
+        continue;
+      }
+      (function (fn, id) {
+        probe(id + "/null-ctx", function () { fn(null, null, 0, null); });
+        probe(id + "/undefined-all", function () { fn(undefined, undefined, undefined, undefined); });
+        probe(id + "/null-fighter", function () { fn(probeCtx, null, 1.5, null); });
+        probe(id + "/empty-everything", function () { fn(probeCtx, {}, 2.2, {}); });
+        probe(id + "/bad-numbers", function () {
+          fn(probeCtx,
+            { r: NaN, x: NaN, y: Infinity, palette: {}, meter: NaN, meterMax: 0, hp: 5, maxHp: 0 },
+            NaN,
+            { r: 18, scale: 0, x: NaN, y: Infinity, pulse: 9, meterPct: -20, velocityAngle: NaN, action: "??" });
+        });
+        probe(id + "/dead", function () {
+          fn(probeCtx, { dead: true, r: 20, x: 0, y: 0, palette: {} }, 1, { x: 0, y: 0, r: 20 });
+        });
+        probe(id + "/string-palette", function () {
+          fn(probeCtx, { r: 15, x: 4, y: 4, palette: "nope", action: "cast" }, 3, { r: 15, palette: "nope", action: "cast", scale: 1.6 });
+        });
+        probe(id + "/huge-scale", function () {
+          fn(probeCtx, { r: 24, x: 10, y: 10, action: "attack" }, 7, { r: 24, x: 10, y: 10, scale: 1.6, action: "attack", meterPct: 120 });
+        });
+      })(fn, id);
+    }
+  }
+
+  /* ───────────────── 通用绘制小件 ───────────────── */
+
+  function roundedRect(x, y, w, h, radius) {
+    var rr = Math.min(radius, w / 2, h / 2);
+    ctx.beginPath();
+    if (typeof ctx.roundRect === "function") {
+      ctx.roundRect(x, y, w, h, rr);
+      return;
+    }
+    ctx.moveTo(x + rr, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rr);
+    ctx.arcTo(x + w, y + h, x, y + h, rr);
+    ctx.arcTo(x, y + h, x, y, rr);
+    ctx.arcTo(x, y, x + w, y, rr);
+    ctx.closePath();
+  }
+
+  function seededRng(seed) {
+    var a = (Math.floor(seed * 1000000) | 0) || 1;
+    return function () {
+      a = (a + 0x6D2B79F5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function drawBackground() {
+    ctx.fillStyle = "#05070e";
+    ctx.fillRect(0, 0, W, H);
+
+    var leftGlow = ctx.createRadialGradient(300, 320, 40, 300, 320, 430);
+    leftGlow.addColorStop(0, "rgba(230, 63, 83, 0.12)");
+    leftGlow.addColorStop(1, "rgba(230, 63, 83, 0)");
+    ctx.fillStyle = leftGlow;
+    ctx.fillRect(0, 0, W, H);
+
+    var rightGlow = ctx.createRadialGradient(900, 320, 40, 900, 320, 430);
+    rightGlow.addColorStop(0, "rgba(88, 207, 255, 0.13)");
+    rightGlow.addColorStop(1, "rgba(88, 207, 255, 0)");
+    ctx.fillStyle = rightGlow;
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.strokeStyle = "rgba(120, 150, 210, 0.055)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (var gx = 24; gx < W; gx += 48) {
+      ctx.moveTo(gx, 118);
+      ctx.lineTo(gx, H - 44);
+    }
+    for (var gy = 126; gy < H - 44; gy += 48) {
+      ctx.moveTo(18, gy);
+      ctx.lineTo(W - 18, gy);
+    }
+    ctx.stroke();
+  }
+
+  function drawChip(x, y, text, textColor, fillColor) {
+    ctx.save();
+    ctx.font = '700 11px "Microsoft YaHei", "PingFang SC", sans-serif';
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    var width = ctx.measureText(text).width + 22;
+    roundedRect(x, y, width, 20, 10);
+    ctx.fillStyle = fillColor;
+    ctx.fill();
+    ctx.strokeStyle = textColor;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = textColor;
+    ctx.fillText(text, x + 11, y + 10.5);
+    ctx.restore();
+    return width;
+  }
+
+  function drawHeader() {
+    ctx.save();
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = "rgba(234, 240, 252, 0.97)";
+    ctx.font = '700 25px "Microsoft YaHei", "PingFang SC", sans-serif';
+    ctx.fillText("球体装饰层渲染测试 · 宿傩 / 五条悟", 32, 48);
+
+    ctx.fillStyle = "rgba(126, 143, 176, 0.95)";
+    ctx.font = '500 12px "Microsoft YaHei", "PingFang SC", sans-serif';
+    ctx.fillText("BALL ARENA · window.BallArenaRenderers[charId](ctx, fighter, t, api) · 纯 Canvas2D，无 CDN / 无构建", 32, 71);
+
+    drawChip(32, 82, "宿傩 / SUKUNA · 咒力 · 血焰 · 斩击", "rgba(255, 150, 130, 0.95)", "rgba(230, 63, 83, 0.16)");
+    drawChip(246, 82, "五条悟 / GOJO · 无下限 · 六眼 · 苍与赫", "rgba(150, 226, 255, 0.96)", "rgba(88, 207, 255, 0.16)");
+
+    ctx.textAlign = "right";
+    ctx.fillStyle = "rgba(108, 124, 154, 0.92)";
+    ctx.font = '500 11px "Consolas", "Microsoft YaHei", monospace';
+    ctx.fillText("每格 = t / action / 咒力 · ctx 为单帧调用数", W - 32, 94);
+
+    // 左右分区标题
+    ctx.textAlign = "left";
+    ctx.font = '700 12px "Microsoft YaHei", "PingFang SC", sans-serif';
+    ctx.fillStyle = "rgba(255, 138, 116, 0.9)";
+    ctx.fillText("宿傩 · 诅咒之王 / 刺青 · 血焰 · 斩击残痕 · 四目", 24, 128);
+    ctx.fillStyle = "rgba(150, 222, 255, 0.92)";
+    ctx.fillText("五条悟 · 最强术师 / 涟漪 · 六眼光环 · 斥力微粒 · 残影", W / 2 + 24, 128);
+
+    // 中缝
+    ctx.strokeStyle = "rgba(120, 150, 210, 0.16)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(W / 2, 112);
+    ctx.lineTo(W / 2, H - 46);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawCard(cx, cy, w, h, accent, glyph, index) {
+    var x0 = cx - w / 2;
+    var y0 = cy - h / 2;
+    ctx.save();
+    roundedRect(x0, y0, w, h, 14);
+    var bg = ctx.createLinearGradient(x0, y0, x0, y0 + h);
+    bg.addColorStop(0, "rgba(20, 27, 44, 0.88)");
+    bg.addColorStop(1, "rgba(8, 12, 22, 0.92)");
+    ctx.fillStyle = bg;
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.075)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.strokeStyle = "rgba(" + accent + ", 0.45)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(x0 + 18, y0 + 1);
+    ctx.lineTo(x0 + w - 18, y0 + 1);
+    ctx.stroke();
+
+    ctx.font = '700 10px "Consolas", monospace';
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillStyle = "rgba(" + accent + ", 0.85)";
+    ctx.fillText(("0" + (index + 1)).slice(-2), x0 + 15, y0 + 12);
+
+    ctx.font = '600 13px "Microsoft YaHei", "PingFang SC", sans-serif';
+    ctx.textAlign = "right";
+    ctx.fillStyle = "rgba(255, 255, 255, 0.14)";
+    ctx.fillText(glyph, x0 + w - 15, y0 + 11);
+    ctx.restore();
+  }
+
+  function drawHalo(api, accent) {
+    var halo = ctx.createRadialGradient(api.x, api.y, api.r * 0.4, api.x, api.y, api.r * 2.4);
+    halo.addColorStop(0, "rgba(" + accent + ", 0.17)");
+    halo.addColorStop(0.55, "rgba(" + accent + ", 0.055)");
+    halo.addColorStop(1, "rgba(" + accent + ", 0)");
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(api.x, api.y, api.r * 2.4, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // 测试页自绘球体本体：仅渐变圆 + 高光（装饰层不负责这些，且装饰层在本体之前绘制）。
+  function drawOrbBody(api) {
+    var r = api.r;
+    var cx = api.x;
+    var cy = api.y;
+    var pal = api.palette;
+    ctx.save();
+    var body = ctx.createRadialGradient(cx - r * 0.34, cy - r * 0.38, r * 0.04, cx, cy, r * 1.05);
+    body.addColorStop(0, pal.light);
+    body.addColorStop(0.15, pal.hot);
+    body.addColorStop(0.45, pal.color);
+    body.addColorStop(0.82, pal.deep);
+    body.addColorStop(1, "#080b15");
+    ctx.fillStyle = body;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.24)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    var rim = ctx.createLinearGradient(0, cy - r, 0, cy + r);
+    rim.addColorStop(0, "rgba(255, 255, 255, 0.08)");
+    rim.addColorStop(0.66, "rgba(255, 255, 255, 0)");
+    rim.addColorStop(1, "rgba(6, 4, 12, 0.35)");
+    ctx.fillStyle = rim;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.98, 0, TAU);
+    ctx.fill();
+
+    ctx.fillStyle = "rgba(255, 255, 255, 0.42)";
+    ctx.beginPath();
+    ctx.ellipse(cx - r * 0.3, cy - r * 0.36, r * 0.26, r * 0.11, -0.55, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = "rgba(255, 255, 255, 0.76)";
+    ctx.beginPath();
+    ctx.arc(cx - r * 0.33, cy - r * 0.4, r * 0.06, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawCaseLabel(cx, y, charId, cfg, ops) {
+    var meta = META[charId];
+    var stacks = Math.round((cfg.meterPct / 100) * meta.meterMax);
+    var text = "t=" + cfg.t.toFixed(1) + "s · " + cfg.action + " · " + meta.meterLabel + " " + stacks + " · ctx " + ops;
+    ctx.save();
+    ctx.font = '600 10px "Microsoft YaHei", "PingFang SC", sans-serif';
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    var width = ctx.measureText(text).width + 20;
+    roundedRect(cx - width / 2, y - 10, width, 20, 10);
+    ctx.fillStyle = "rgba(4, 7, 14, 0.8)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(" + meta.accent + ", 0.38)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = meta.labelColor;
+    ctx.fillText(text, cx, y + 0.5);
+    ctx.restore();
+  }
+
+  /* ───────────────── 角色 fighter / api 构造 ───────────────── */
+
+  function buildFighter(charId, cfg, cx, cy) {
+    var meta = META[charId];
+    return {
+      charId: charId,
+      x: cx,
+      y: cy,
+      r: BALL_R,
+      palette: PALETTES[charId],
+      action: cfg.action,
+      facing: 1,
+      hp: 210,
+      maxHp: 250,
+      meter: Math.round((cfg.meterPct / 100) * meta.meterMax),
+      meterMax: meta.meterMax,
+      dead: false,
+      seed: charId === "blaze" ? 0.37 : 1.71
+    };
+  }
+
+  function buildApi(fighter, cfg) {
+    var bob = Math.sin(cfg.t * 3.1 + fighter.seed) * 1.5;
+    return {
+      x: fighter.x,
+      y: fighter.y + bob,
+      r: fighter.r,
+      scale: 1,
+      palette: fighter.palette,
+      pulse: 0.5 + 0.5 * Math.sin(cfg.t * 2.8 + fighter.seed * 1.7),
+      speedRatio: cfg.speedRatio || 0,
+      hpPct: 84,
+      meterPct: cfg.meterPct,
+      action: cfg.action,
+      velocityAngle: cfg.velocityAngle || 0,
+      rng: seededRng((fighter.seed + 0.11) * 1000)
+    };
+  }
+
+  /* ───────────────── 渲染一个示例格（与 game.js 同序：先装饰层，后球体本体） ───────────────── */
+
+  function drawExample(charId, cfg, index) {
+    var region = index < 4 ? 0 : 1;
+    var slot = index % 4;
+    var col = slot % 2;
+    var row = (slot / 2) | 0;
+    var cx = region === 0 ? LAYOUT.leftX[col] : LAYOUT.rightX[col];
+    var cy = LAYOUT.rows[row];
+    var meta = META[charId];
+
+    drawCard(cx, cy, LAYOUT.cardW, LAYOUT.cardH, meta.accent, meta.glyph, index);
+
+    var fighter = buildFighter(charId, cfg, cx, cy - 16);
+    var api = buildApi(fighter, cfg);
+
+    drawHalo(api, meta.accent);
+
+    var ops = runRenderer(charId, fighter, api, cfg.t);
+
+    drawOrbBody(api);
+    drawCaseLabel(cx, cy + 94, charId, cfg, ops);
+  }
+
+  /* ───────────────── 主流程 ───────────────── */
+
+  function drawFooter() {
+    var ok = errors.length === 0
+      && stateLeaks.length === 0
+      && transformLeaks.length === 0
+      && depthLeaks.length === 0
+      && mutationLeaks.length === 0
+      && budgetOver.length === 0
+      && guardFailures.length === 0
+      && clobberFailures.length === 0;
+
+    var line1 = (ok ? "SELF-TEST OK · " : "SELF-TEST FAIL · ")
+      + "单角色单帧 ctx 调用：blaze " + opStats.blaze + " / frost " + opStats.frost
+      + "（预算 ≤ " + BUDGET + "）"
+      + " · 8 个示例帧全部执行";
+    var line2 = "ctx 状态无泄漏 · 变换/虚线无泄漏 · save/restore 平衡 · 异常 " + errors.length
+      + " · 空/非法字段冒烟 " + (guardFailures.length ? guardFailures.length + " 次崩溃" : "0 崩溃")
+      + " · archer/cyrene 未被覆盖";
+
+    if (!ok) {
+      line2 = "FAIL · " + [errors.join(";"), stateLeaks.join(","), transformLeaks.join(","),
+        depthLeaks.join(","), mutationLeaks.join(","), budgetOver.join(","),
+        guardFailures.join(";"), clobberFailures.join(";")].filter(function (item) { return item; }).join(" | ");
+    }
+
+    ctx.save();
+    ctx.font = '500 11px "Consolas", "Microsoft YaHei", monospace';
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = ok ? "rgba(116, 216, 166, 0.92)" : "rgba(255, 118, 118, 0.96)";
+    ctx.fillText(line1, W / 2, H - 40);
+    ctx.fillStyle = ok ? "rgba(148, 170, 198, 0.9)" : "rgba(255, 160, 160, 0.95)";
+    ctx.fillText(line2, W / 2, H - 20);
+    ctx.restore();
+    return ok;
+  }
+
+  /* ───────────────── 不覆盖检查：archer / cyrene 必须还是参考模块注册的函数 ───────────────── */
+
+  var reference = window.__REFERENCE_RENDERERS__ || {};
+  var clobberFailures = [];
+  var live = window.BallArenaRenderers || {};
+  if (reference.archer) {
+    if (live.archer !== reference.archer) clobberFailures.push("archer 被覆盖");
+    if (live.cyrene !== reference.cyrene) clobberFailures.push("cyrene 被覆盖");
+    if (reference.ready && live.__ready !== true) clobberFailures.push("参考模块 __ready 被破坏");
+  }
+  // 参考模块缺失不算失败（本页仍可独立验收），只在状态里标注。
+
+  drawBackground();
+  drawHeader();
+  for (var i = 0; i < CASES.length; i += 1) {
+    drawExample(CASES[i].charId, CASES[i], i);
+  }
+
+  runGuardSuite();
+  var ok = drawFooter();
+
+  var summary = {
+    ok: ok,
+    budget: BUDGET,
+    blazeOps: opStats.blaze,
+    frostOps: opStats.frost,
+    blazeAvgOps: opSeen.blaze ? Math.round(opSum.blaze / opSeen.blaze) : 0,
+    frostAvgOps: opSeen.frost ? Math.round(opSum.frost / opSeen.frost) : 0,
+    frames: frameOps,
+    errors: errors,
+    stateLeaks: stateLeaks,
+    transformLeaks: transformLeaks,
+    depthLeaks: depthLeaks,
+    mutationLeaks: mutationLeaks,
+    budgetOver: budgetOver,
+    guardFailures: guardFailures,
+    clobberFailures: clobberFailures
+  };
+  window.__BALL_ARENA_RENDER_TEST__ = summary;
+
+  statusEl.textContent = (ok ? "SELFTEST=OK" : "SELFTEST=FAIL")
+    + " blaze_ops=" + opStats.blaze
+    + " frost_ops=" + opStats.frost
+    + " budget=" + BUDGET
+    + " ops_over=" + (budgetOver.length ? budgetOver.join(",") : "none")
+    + " state_leaks=" + (stateLeaks.length ? stateLeaks.join(",") : "none")
+    + " transform_leaks=" + (transformLeaks.length ? transformLeaks.join(",") : "none")
+    + " depth_leaks=" + (depthLeaks.length ? depthLeaks.join(",") : "none")
+    + " mutation_leaks=" + (mutationLeaks.length ? mutationLeaks.join(",") : "none")
+    + " errors=" + (errors.length ? errors.join("; ") : "none")
+    + " guard_failures=" + (guardFailures.length ? guardFailures.join("; ") : "none")
+    + " clobber=" + (clobberFailures.length ? clobberFailures.join("; ") : "none");
+
+  document.body.setAttribute("data-selftest", ok ? "ok" : "fail");
+  document.body.setAttribute("data-blaze-ops", String(opStats.blaze));
+  document.body.setAttribute("data-frost-ops", String(opStats.frost));
+  document.body.setAttribute("data-budget", String(BUDGET));
+  document.body.setAttribute("data-guard-failures", guardFailures.length ? "yes" : "none");
+  document.body.setAttribute("data-errors", errors.length ? "yes" : "none");
+  document.title = (ok ? "OK" : "FAIL") + " · 装饰层测试 · 宿傩 / 五条悟 · BALL ARENA";
+})();
+</script>
+</body>
+</html>

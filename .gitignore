@@ -15,3 +15,7 @@ Desktop.ini
 # Local backups and test captures
 _backups/
 test-*.png
+
+# temporary downloads and test output
+audio/_raw/
+_tools/out/

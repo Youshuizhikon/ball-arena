@@ -6,10 +6,10 @@ Each character lives in its own file and registers itself before `game.js` runs.
 registry.js   shared registry, playable order, codex order
 blaze.js      宿傩
 frost.js      五条悟
-thorn.js      翠棘
-volt.js       霆金
-umbra.js      幽紫
-aegis.js      苍银
+archer.js     红A（Archer）
+volt.js       Saber
+umbra.js      黄泉
+cyrene.js     昔涟（Cyrene）
 mahoraga.js   魔虚罗（召唤物）
 chimera.js    嵌合兽（召唤物）
 dummy.js      训练木桩

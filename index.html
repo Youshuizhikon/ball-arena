@@ -208,6 +208,15 @@
           <strong class="side-notice-title"></strong>
         </div>
 
+        <div class="showcase-card" id="showcaseCard" hidden aria-hidden="true">
+          <span class="showcase-bar showcase-bar--top" aria-hidden="true"></span>
+          <div class="showcase-copy">
+            <span class="showcase-kicker" id="showcaseSub">SKILL SHOWCASE</span>
+            <strong class="showcase-title" id="showcaseTitle">演示</strong>
+          </div>
+          <span class="showcase-bar showcase-bar--bottom" aria-hidden="true"></span>
+        </div>
+
         <div class="black-flash" id="blackFlash" hidden aria-hidden="true">
           <span class="black-flash-kicker">BLACK FLASH</span>
           <strong>黑闪</strong>
@@ -305,6 +314,8 @@
             <button class="training-action" id="trainingTextBtn" type="button">文字 原样</button>
             <button class="training-action" id="trainingMusicBtn" type="button">音乐 关</button>
             <button class="training-action" id="trainingResetBtn" type="button">重置木桩</button>
+            <button class="training-action training-action--showcase" id="showcaseBtn" type="button">技能演示</button>
+            <button class="training-action" id="showcaseExitBtn" type="button" hidden>结束演示</button>
             <button class="training-action training-action--exit" id="trainingExitBtn" type="button">返回对战</button>
           </div>
         </div>
@@ -349,6 +360,18 @@
             <button class="training-skill" type="button" data-training-skill="teleport">
               <kbd>H</kbd>
               <span class="training-skill-copy"><strong>瞬移 / 冲刺</strong><em>拉开距离</em></span>
+            </button>
+            <button class="training-skill training-skill--dodge" type="button" data-training-skill="dodge">
+              <kbd>Shift</kbd>
+              <span class="training-skill-copy"><strong>闪避</strong><em>无敌帧</em></span>
+            </button>
+            <button class="training-skill training-skill--guard" type="button" data-training-skill="guard">
+              <kbd>Q</kbd>
+              <span class="training-skill-copy"><strong id="trainingGuardName">格挡</strong><em>减伤</em></span>
+            </button>
+            <button class="training-skill training-skill--lock" type="button" data-training-skill="lockOn">
+              <kbd>Tab</kbd>
+              <span class="training-skill-copy"><strong>锁定目标</strong><em>切换</em></span>
             </button>
           </div>
 
@@ -435,6 +458,18 @@
             <button class="training-skill" type="button" data-pve-skill="teleport">
               <kbd>H</kbd>
               <span class="training-skill-copy"><strong>瞬移 / 冲刺</strong><em>脱离危险</em></span>
+            </button>
+            <button class="training-skill training-skill--dodge" type="button" data-pve-skill="dodge">
+              <kbd>Shift</kbd>
+              <span class="training-skill-copy"><strong>闪避</strong><em>无敌帧</em></span>
+            </button>
+            <button class="training-skill training-skill--guard" type="button" data-pve-skill="guard">
+              <kbd>Q</kbd>
+              <span class="training-skill-copy"><strong id="pveGuardName">格挡</strong><em>减伤</em></span>
+            </button>
+            <button class="training-skill training-skill--lock" type="button" data-pve-skill="lockOn">
+              <kbd>Tab</kbd>
+              <span class="training-skill-copy"><strong>锁定目标</strong><em>切换</em></span>
             </button>
           </div>
 
@@ -717,13 +752,17 @@
   <script src="./characters/registry.js"></script>
   <script src="./characters/blaze.js"></script>
   <script src="./characters/frost.js"></script>
-  <script src="./characters/thorn.js"></script>
+  <script src="./characters/archer.js"></script>
   <script src="./characters/volt.js"></script>
   <script src="./characters/umbra.js"></script>
-  <script src="./characters/aegis.js"></script>
+  <script src="./characters/cyrene.js"></script>
   <script src="./characters/dummy.js"></script>
   <script src="./characters/mahoraga.js"></script>
   <script src="./characters/chimera.js"></script>
+  <script src="./character-render.js"></script>
+  <script src="./character-render-blaze-frost.js"></script>
+  <script src="./character-render-volt-umbra.js"></script>
+  <script src="./input.js"></script>
   <script src="./game.js"></script>
 </body>
 </html>

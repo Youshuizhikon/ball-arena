@@ -42,6 +42,11 @@
     blueHpGhost: document.getElementById("blueHpGhost"),
     redHpShell: document.querySelector("#redPanel .hp-shell"),
     blueHpShell: document.querySelector("#bluePanel .hp-shell"),
+    showcaseCard: document.getElementById("showcaseCard"),
+    showcaseTitle: document.getElementById("showcaseTitle"),
+    showcaseSub: document.getElementById("showcaseSub"),
+    showcaseBtn: document.getElementById("showcaseBtn"),
+    showcaseExitBtn: document.getElementById("showcaseExitBtn"),
     redShieldChip: document.getElementById("redShieldChip"),
     blueShieldChip: document.getElementById("blueShieldChip"),
     redUltLabel: document.getElementById("redUltLabel"),
@@ -303,7 +308,7 @@
   };
 
   const CHARACTERS = window.BallArena?.characters || {};
-  const CHARACTER_ORDER = window.BallArena?.characterOrder || ["blaze", "frost", "thorn", "volt", "umbra", "aegis"];
+  const CHARACTER_ORDER = window.BallArena?.characterOrder || ["blaze", "frost", "archer", "volt", "umbra", "cyrene"];
   const CODEX_ORDER = window.BallArena?.codexOrder || [...CHARACTER_ORDER, "mahoraga", "chimera"];
   const TRAINING_ORDER = window.BallArena?.trainingOrder || [...CODEX_ORDER];
 
@@ -644,6 +649,12 @@
     impactFrame: 0,
     impactFrameRgb: "255, 255, 255",
     sigFx: [],
+    zones: [],
+    ubw: null,
+    memoSprite: null,
+    cyrenePulses: [],
+    cine: null,
+    showcase: null,
     screenFlash: 0,
     screenFlashRgb: "255, 255, 255",
     impactLines: 0,
@@ -763,6 +774,8 @@
   let lastFocus = null;
   let teamDraft = null;
   let vfx = null;
+  let playerInput = null;
+  let lockTarget = null;
   let sfx = null;
   let toastTimer = 0;
   let toastHideTimer = 0;
@@ -782,7 +795,8 @@
   }
 
   function getCharacter(id) {
-    return CHARACTERS[id] || CHARACTERS.blaze;
+    const resolved = window.BallArena?.resolveId ? window.BallArena.resolveId(id) : id;
+    return CHARACTERS[resolved] || CHARACTERS.blaze;
   }
 
   function getSkills(character) {
@@ -908,6 +922,9 @@
      ------------------------------------------------------------------------ */
 
   function cameraFocusTarget() {
+    if (S.cine && S.cine.focus) {
+      return { x: S.cine.focus.x, y: S.cine.focus.y };
+    }
     if (S.acheron && S.acheron.active) {
       return { x: S.acheron.cameraX, y: S.acheron.cameraY };
     }
@@ -1099,8 +1116,12 @@
       blackFlashComboCd: 0,
       cast: null,
       shotCount: 0,
-      shield: character.id === "aegis" ? 20 : 0,
-      shieldTimer: character.id === "aegis" ? 999 : 0,
+      shield: 0,
+      shieldTimer: 0,
+      guardTimer: 0,
+      guardCd: 0,
+      projectionStacks: 0,
+      projectionReady: false,
       slowTimer: 0,
       slowFactor: 1,
       stunTimer: 0,
@@ -2031,6 +2052,11 @@
     floaters = [];
     echoes = [];
     bolts = [];
+    S.zones = [];
+    S.ubw = null;
+    S.memoSprite = null;
+    S.cyrenePulses = [];
+    S.sigFx = [];
 
     cancelIncantation();
 
@@ -2184,10 +2210,10 @@
     const endings = {
       blaze: `${winner.name}展开伏魔御厨子，将对手淹没在无尽的斩击之中。`,
       frost: `${winner.name}以无量空处吞没对手，让战斗在信息洪流中结束。`,
-      thorn: `${winner.name}用荆棘阵锁住对手，把伤害连本带利地还了回去。`,
+      archer: `${winner.name}展开无限剑制，剑丘上的投影同时落下，对手无处可逃。`,
       volt: `${winner.name}解放圣剑的真名，黄金光炮贯穿战场，胜负在光芒中落定。`,
       umbra: `${winner.name}的刀锋斩断最后一段残梦，紫红雷光在战场尽头熄灭。`,
-      aegis: `${winner.name}举起白银之盾，用一记圣盾冲击结束了对峙。`,
+      cyrene: `${winner.name}把千万次轮回写进涟漪，记忆花海淹没整座战场。`,
     };
 
     S.endShown = true;
@@ -2583,6 +2609,10 @@
     fighter.fusionCd = Math.max(0, fighter.fusionCd - dt);
     fighter.meleeCd = Math.max(0, fighter.meleeCd - dt);
     fighter.teleportCd = Math.max(0, (fighter.teleportCd || 0) - dt);
+    fighter.guardTimer = Math.max(0, (fighter.guardTimer || 0) - dt);
+    fighter.guardCd = Math.max(0, (fighter.guardCd || 0) - dt);
+    fighter.dodgeCd = Math.max(0, (fighter.dodgeCd || 0) - dt);
+    fighter.invulnTimer = Math.max(0, (fighter.invulnTimer || 0) - dt);
     fighter.rangedCd = Math.max(0, (fighter.rangedCd || 0) - dt);
     fighter.chargedCd = Math.max(0, (fighter.chargedCd || 0) - dt);
     fighter.blackFlashCd = Math.max(0, fighter.blackFlashCd - dt);
@@ -3071,7 +3101,7 @@
     dirX += -ny * me.strafe * orbit;
     dirY += nx * me.strafe * orbit;
 
-    const evadeFactor = me.charId === "aegis" ? 0.4 : 1;
+    const evadeFactor = me.charId === "cyrene" ? 0.55 : me.charId === "archer" ? 0.7 : 1;
     for (const shot of projectiles) {
       const rx = shot.x - me.x;
       const ry = shot.y - me.y;
@@ -3257,18 +3287,48 @@
       S.screenFlash = Math.max(S.screenFlash, 0.1);
       S.screenFlashRgb = me.palette.rgb;
       S.shake = Math.max(S.shake, 5);
-    } else if (id === "thorn") {
-      if (me.hp / me.maxHp > 0.8) return false;
-      grantShield(me, 28, 4.5);
-      spawnBurst(me.x, me.y, me.palette, 14, 120);
-      spawnRing(me.x, me.y, me.r * 0.7, me.r * 2.8, 0.5, me.palette.rgb, 1.8);
-      spawnSignatureFx("thorn", me.x, me.y, Math.atan2(target.y - me.y, target.x - me.x));
-    } else if (id === "aegis") {
-      if (me.hp / me.maxHp > 0.8 && me.shield > 0) return false;
-      grantShield(me, 35, 5);
-      spawnBurst(me.x, me.y, me.palette, 16, 140);
-      spawnRing(me.x, me.y, me.r * 0.7, me.r * 3, 0.5, me.palette.rgb, 2);
-      spawnSignatureFx("aegis", me.x, me.y, 0, { radius: me.r * 2.1 });
+    } else if (id === "archer") {
+      if (dist < 46 * scale) return false;
+      if (me.cast) return false;
+      const cost = me.char.tactical.cost || 2;
+      if (me.meter < cost) return false;
+      const started = startIncantation(
+        me,
+        me.char.tactical.chant || [me.char.tactical.name],
+        me.char.tactical.castTime || 0.42,
+        "投影",
+        () => {
+          if (S.phase !== "battle" || me.dead || target.dead) return;
+          fireHoundArrow(me, target);
+          showSkillToast(me.char, me.char.tactical.name, "投影");
+        },
+      );
+      if (!started) return false;
+      spendMeter(me, cost);
+      me.tacticCd = me.char.tactical.cooldown * rand(0.85, 1.15);
+      return true;
+    } else if (id === "cyrene") {
+      if (dist < 60 * scale) return false;
+      if (me.cast) return false;
+      const cost = me.char.tactical.cost || 3;
+      if (me.meter < cost) return false;
+      const aimX = target.x;
+      const aimY = target.y;
+      const started = startIncantation(
+        me,
+        me.char.tactical.chant || [me.char.tactical.name],
+        me.char.tactical.castTime || 0.7,
+        "结界",
+        () => {
+          if (S.phase !== "battle" || me.dead) return;
+          castCyreneField(me, aimX, aimY);
+          showSkillToast(me.char, me.char.tactical.name, "结界");
+        },
+      );
+      if (!started) return false;
+      spendMeter(me, cost);
+      me.tacticCd = me.char.tactical.cooldown * rand(0.85, 1.15);
+      return true;
     } else {
       return false;
     }
@@ -3780,7 +3840,7 @@
     const cangCost = me.charId === "frost" && S.mode !== "horde" ? me.char.ranged?.cost || 2 : 0;
     if (cangCost && !(S.mode === "training" && S.training.freeCast) && !spendMeter(me, cangCost)) return false;
     if (me.charId === "frost") noteTechniqueCast(me);
-    const speed = stats.projectileSpeed * scale;
+    const speed = (Number(stats.projectileSpeed) || 460) * scale;
     const dist = Math.hypot(target.x - me.x, target.y - me.y);
     const travel = dist / speed;
     const lead = me.charId === "volt" ? 0.56 : 0.5;
@@ -3923,9 +3983,17 @@
     const slashRadius = reach * 1.02;
     const crit = me.critReady;
     const acheron = me.charId === "umbra";
-    const enhanced = acheron && !!me.enhancedBasic;
+    const archerCharged = me.charId === "archer" && !!me.projectionReady;
+    const enhanced = (acheron && !!me.enhancedBasic) || archerCharged;
     me.critReady = false;
     me.enhancedBasic = false;
+    if (archerCharged) {
+      me.projectionReady = false;
+      spawnSignatureFx("archer", me.x, me.y, angle, { kind: "circuit", radius: me.r * 2.6 });
+      spawnRing(me.x, me.y, me.r * 0.4, me.r * 4.4, 0.4, "159, 216, 255", 2.2);
+      S.screenFlash = Math.max(S.screenFlash, 0.08);
+      S.screenFlashRgb = "159, 216, 255";
+    }
 
     if (acheron && !enhanced) {
       restoreEnergy(me, me.char.energy?.basicRestore || 11);
@@ -3946,11 +4014,29 @@
 
     if (enhanced) {
       addEcho(me);
-      spawnRing(me.x, me.y, me.r * 0.4, me.r * 4.8, 0.45, "255, 63, 98", 2.4);
-      spawnBurst(me.x, me.y, { light: "#fff1fb", hot: "#ff6a96", color: "#c77bff", rgb: "255, 63, 98" }, 26, 300);
-      S.screenFlash = Math.max(S.screenFlash, 0.12);
-      S.screenFlashRgb = "255, 63, 98";
-      S.shake = Math.max(S.shake, 5);
+      if (archerCharged) {
+        // Projected twin blades: a wider arc and a second crossing slash.
+        spawnRing(me.x, me.y, me.r * 0.35, me.r * 4.2, 0.4, "159, 216, 255", 2);
+        spawnBurst(me.x, me.y, me.palette, 16, 250);
+        slashes.push({
+          x: me.x,
+          y: me.y,
+          angle: angle - 0.55,
+          radius: slashRadius * 1.12,
+          life: 0.32,
+          maxLife: 0.32,
+          rgb: "185, 196, 214",
+          color: "#e6eefc",
+          hot: "#ffffff",
+        });
+        S.shake = Math.max(S.shake, 4.4);
+      } else {
+        spawnRing(me.x, me.y, me.r * 0.4, me.r * 4.8, 0.45, "255, 63, 98", 2.4);
+        spawnBurst(me.x, me.y, { light: "#fff1fb", hot: "#ff6a96", color: "#c77bff", rgb: "255, 63, 98" }, 26, 300);
+        S.screenFlash = Math.max(S.screenFlash, 0.12);
+        S.screenFlashRgb = "255, 63, 98";
+        S.shake = Math.max(S.shake, 5);
+      }
     }
 
     if (me.charId === "blaze") {
@@ -3993,7 +4079,7 @@
     const dist = Math.hypot(dx, dy);
     const targetAngle = Math.atan2(dy, dx);
     const hitRange = reach + 11 * view.scale;
-    const arc = me.charId === "thorn" ? 1.38 : me.charId === "aegis" ? 1.2 : 1.08;
+    const arc = me.charId === "archer" ? 1.3 : me.charId === "cyrene" ? 1.12 : 1.08;
     const inArc = Math.abs(angleDiff(targetAngle, angle)) < arc;
 
     if (dist <= hitRange && inArc) {
@@ -4020,10 +4106,21 @@
         for (let i = 0; i < 3; i += 1) {
           spawnSignatureFx("umbra", target.x, target.y, targetAngle);
         }
-      } else if (me.charId === "aegis") {
-        spawnSignatureFx("aegis", target.x, target.y, targetAngle, { radius: target.r * 1.7 });
-      } else if (me.charId === "thorn") {
-        spawnSignatureFx("thorn", target.x, target.y, targetAngle, { radius: 62 });
+      } else if (me.charId === "archer") {
+        // Twin projected blades crossing at the impact point.
+        spawnSignatureFx("archer", target.x, target.y, targetAngle + 0.5, {
+          kind: "circuit",
+          radius: target.r * 1.9,
+        });
+        spawnSignatureFx("archer", target.x, target.y, targetAngle - 0.5, {
+          kind: "circuit",
+          radius: target.r * 1.5,
+        });
+      } else if (me.charId === "cyrene") {
+        spawnSignatureFx("cyrene", target.x, target.y, targetAngle, {
+          kind: "bloom",
+          radius: 64,
+        });
       }
       if (crit) {
         floaters.push({
@@ -4053,6 +4150,96 @@
     fighter.shield = Math.min(fighter.maxHp * 0.55, fighter.shield + amount);
     fighter.shieldTimer = Math.max(fighter.shieldTimer, duration);
     updateShieldHud(fighter);
+  }
+
+  /* ------------------------------------------------------------------
+     Universal guard and dodge actions
+     ------------------------------------------------------------------ */
+
+  function castGuard(fighter) {
+    if (!fighter || fighter.dead || S.phase !== "battle") return false;
+    // Cyrene has no defensive stance — her guard slot is a close-range blast.
+    if (fighter.charId === "cyrene") return castCyreneBurst(fighter);
+    if ((fighter.guardCd || 0) > 0 || fighter.guardTimer > 0) return false;
+    const config = fighter.char.guard;
+    if (!config) return false;
+    const isArcher = true;
+    fighter.guardTimer = 0.95;
+    fighter.guardCd = config.cooldown || 9;
+    grantShield(fighter, 30, 2.4);
+    const rgb = "159, 216, 255";
+    spawnRing(fighter.x, fighter.y, fighter.r * 0.6, fighter.r * 3.8, 0.44, rgb, 2.4);
+    spawnRing(fighter.x, fighter.y, fighter.r * 0.4, fighter.r * 2.5, 0.34, "255, 255, 255", 1.2);
+    spawnBurst(fighter.x, fighter.y, fighter.palette, 12, 150);
+    spawnSignatureFx("archer", fighter.x, fighter.y, 0, {
+      kind: "circuit",
+      radius: fighter.r * 3.2,
+    });
+    showSkillToast(fighter.char, config.name, "守");
+    bus.emit("ability:cast", { ability: "archer.rhoaias", caster: fighter });
+    return true;
+  }
+
+  /* Cyrene's 记忆冲击 — a shattering ice blast that pushes enemies away. */
+  function castCyreneBurst(fighter) {
+    if (!fighter || fighter.dead || S.phase !== "battle") return false;
+    if ((fighter.guardCd || 0) > 0) return false;
+    const config = fighter.char.guard;
+    const scale = view.scale;
+    const radius = 168 * scale;
+    fighter.guardCd = config?.cooldown || 7;
+    spawnRing(fighter.x, fighter.y, fighter.r * 0.5, radius, 0.5, "255, 179, 224", 2.8);
+    spawnRing(fighter.x, fighter.y, fighter.r * 0.3, radius * 0.66, 0.4, "159, 224, 255", 1.6);
+    spawnSignatureFx("cyrene", fighter.x, fighter.y, 0, { kind: "sea", radius: 190 });
+    spawnBurst(fighter.x, fighter.y, fighter.palette, 18, 240);
+
+    let hits = 0;
+    for (const victim of enemyUnitsOf(fighter.team)) {
+      if (!victim || victim.dead) continue;
+      const dist = Math.hypot(victim.x - fighter.x, victim.y - fighter.y);
+      if (dist > radius) continue;
+      const angle = Math.atan2(victim.y - fighter.y, victim.x - fighter.x);
+      const landed = damageFighter(victim, 24, angle, "technique", fighter);
+      if (landed) {
+        hits += 1;
+        victim.vx += Math.cos(angle) * 240 * scale;
+        victim.vy += Math.sin(angle) * 240 * scale;
+      }
+    }
+    S.shake = Math.max(S.shake, 9);
+    S.screenFlash = Math.max(S.screenFlash, 0.12);
+    S.screenFlashRgb = "255, 179, 224";
+    bus.emit("ability:cast", { ability: "cyrene.burst", caster: fighter });
+    showSkillToast(fighter.char, config?.name || "记忆冲击", "术式");
+    return hits > 0 || true;
+  }
+
+  function castDodge(fighter, dirX, dirY) {
+    if (!fighter || fighter.dead || S.phase !== "battle") return false;
+    if ((fighter.dodgeCd || 0) > 0) return false;
+    let dx = Number(dirX) || 0;
+    let dy = Number(dirY) || 0;
+    let len = Math.hypot(dx, dy);
+    if (len < 0.01) {
+      dx = Math.cos(fighter.facing || 0);
+      dy = Math.sin(fighter.facing || 0);
+      len = 1;
+    }
+    dx /= len;
+    dy /= len;
+    const scale = view.scale;
+    const startX = fighter.x;
+    const startY = fighter.y;
+    fighter.x += dx * 138 * scale;
+    fighter.y += dy * 138 * scale;
+    constrainFighter(fighter);
+    fighter.invulnTimer = 0.3;
+    fighter.dodgeCd = 1.05;
+    addEchoAt(startX, startY, fighter.r, fighter);
+    addEchoAt((startX + fighter.x) / 2, (startY + fighter.y) / 2, fighter.r * 0.85, fighter);
+    spawnBurst(startX, startY, fighter.palette, 14, 190);
+    spawnRing(fighter.x, fighter.y, fighter.r * 0.4, fighter.r * 2.8, 0.28, fighter.palette.rgb, 1.6);
+    return true;
   }
 
   function healFighter(fighter, amount) {
@@ -4236,20 +4423,52 @@
       return;
     }
 
+    // Archer and Cyrene have a spoken ultimate, so their cast is choreographed
+    // like a domain instead of firing instantly.
+    const ultChant = character.ultimate.chant;
+    const ultCastTime = character.ultimate.castTime || 0;
+    const needsUltChant =
+      !!ultChant &&
+      ultCastTime > 0 &&
+      (character.id === "archer" || character.id === "cyrene");
+
+    if (needsUltChant) {
+      if (attacker.cast || S.incantation) return;
+      const started = startIncantation(
+        attacker,
+        ultChant,
+        ultCastTime,
+        "终结咏唱",
+        () => {
+          if (S.phase !== "battle" || attacker.dead) return;
+          finishUltimateCast(attacker, target, character);
+        },
+      );
+      if (!started) return;
+      attacker.meter = 0;
+      attacker.meterReady = false;
+      attacker.ultDelay = 0;
+      updateMeterHud(attacker);
+      return;
+    }
+
     attacker.meter = 0;
     attacker.meterReady = false;
     attacker.ultDelay = 0;
     updateMeterHud(attacker);
-    S.hitStop = Math.max(S.hitStop, 0.05);
+    finishUltimateCast(attacker, target, character);
+  }
 
+  function finishUltimateCast(attacker, target, character) {
+    S.hitStop = Math.max(S.hitStop, 0.05);
     if (character.id !== "umbra") {
       showSkillToast(character, character.ultimate.name, "终结");
     }
     triggerImpactLines(attacker.palette.rgb, 0.85);
-    if (character.id === "thorn") castThornField(attacker, target);
+    if (character.id === "archer") castUnlimitedBladeWorks(attacker, target);
     else if (character.id === "volt") castExcalibur(attacker, target);
     else if (character.id === "umbra") castAcheronUltimate(attacker, target);
-    else if (character.id === "aegis") castShieldImpact(attacker, target);
+    else if (character.id === "cyrene") castCyreneUltimate(attacker, target);
   }
 
   function activeDomains() {
@@ -5859,47 +6078,363 @@
     if (S.phase === "battle") refreshStatus();
   }
 
-  function castThornField(attacker, target) {
-    const palette = attacker.palette;
-    const angle = Math.atan2(target.y - attacker.y, target.x - attacker.x);
-    target.stunTimer = Math.max(target.stunTimer, 0.8);
-    target.stunStyle = "root";
-    damageFighter(target, 20, angle, "ultimate", attacker);
-    S.screenFlash = Math.max(S.screenFlash, 0.1);
-    S.screenFlashRgb = "139, 255, 175";
-    S.shake = Math.max(S.shake, 9);
+  /* ------------------------------------------------------------------
+     Archer — 投影 / 赤原猎犬 / 无限剑制
+     ------------------------------------------------------------------ */
 
-    spawnRing(target.x, target.y, target.r * 0.3, target.r * 6.2, 0.7, palette.rgb, 2.8);
-    spawnRing(target.x, target.y, target.r * 0.2, target.r * 3.8, 0.5, "220, 255, 220", 1.2);
-    for (let i = 0; i < 26; i += 1) {
-      const a = rand(0, TAU);
-      const speed = rand(55, 230) * view.scale;
-      particles.push({
-        x: target.x,
-        y: target.y,
-        vx: Math.cos(a) * speed,
-        vy: Math.sin(a) * speed - rand(10, 55) * view.scale,
-        life: rand(0.35, 0.7),
-        maxLife: 0.7,
-        size: rand(1.2, 3) * view.scale,
-        color: rng.next() < 0.5 ? palette.color : palette.light,
-        drag: 2.1,
-        gravity: 90,
-        shape: rng.next() < 0.6 ? "shard" : "dot",
+  function fireHoundArrow(me, target) {
+    const scale = view.scale;
+    const angle = Math.atan2(target.y - me.y, target.x - me.x);
+    const speed = 640 * scale;
+    const startDist = me.r + 12 * scale;
+    projectiles.push({
+      x: me.x + Math.cos(angle) * startDist,
+      y: me.y + Math.sin(angle) * startDist,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      r: 7 * scale,
+      angle,
+      damage: 18,
+      life: 3.2,
+      age: 0,
+      trail: [],
+      trailTimer: 0,
+      palette: me.palette,
+      charId: me.charId,
+      type: "hound",
+      pierce: false,
+      buildMeter: false,
+      homing: target,
+      owner: me,
+    });
+    spawnRing(me.x, me.y, me.r * 0.3, me.r * 3.4, 0.32, "159, 216, 255", 1.8);
+    spawnSignatureFx("archer", me.x, me.y, angle, { kind: "hound", radius: 46 });
+    bus.emit("ability:cast", { ability: "archer.hound", caster: me, target, angle });
+    S.shake = Math.max(S.shake, 4);
+    S.screenFlash = Math.max(S.screenFlash, 0.06);
+    S.screenFlashRgb = "159, 216, 255";
+  }
+
+  function castUnlimitedBladeWorks(attacker, target) {
+    if (!attacker) return;
+    const scale = view.scale;
+    const enemies = enemyUnitsOf(attacker.team);
+    S.ubw = {
+      owner: attacker,
+      team: attacker.team,
+      time: 0,
+      duration: 3.9,
+      schedule: [],
+      hits: new Map(),
+    };
+    const total = 26;
+    for (let i = 0; i < total; i += 1) {
+      const pick = enemies.length ? enemies[Math.floor(rng.next() * enemies.length)] : attacker;
+      S.ubw.schedule.push({
+        at: 0.32 + i * 0.085,
+        x: pick.x + rand(-95, 95) * scale,
+        y: pick.y + rand(-95, 95) * scale,
+        done: false,
       });
     }
-    for (let i = 0; i < 5; i += 1) {
-      const a = (i / 5) * TAU + rand(-0.2, 0.2);
-      spawnLightning(
-        target.x + Math.cos(a) * target.r * 2,
-        target.y + Math.sin(a) * target.r * 2,
-        target.x + Math.cos(a) * target.r * 4,
-        target.y + Math.sin(a) * target.r * 4,
-        palette.hot,
-        0.3,
-        5,
+    S.screenFlash = Math.max(S.screenFlash, 0.34);
+    S.screenFlashRgb = "255, 186, 150";
+    S.darkPulse = Math.max(S.darkPulse, 0.4);
+    S.shake = Math.max(S.shake, 20);
+    S.hitStop = Math.max(S.hitStop, 0.12);
+    S.hitStopPeak = Math.max(S.hitStopPeak, S.hitStop);
+    bus.emit("ability:cast", { ability: "archer.ubw", caster: attacker, target });
+    spawnRing(attacker.x, attacker.y, attacker.r * 0.4, 640 * scale, 1.2, "255, 150, 120", 3.2);
+    spawnSignatureFx("archer", attacker.x, attacker.y, 0, { kind: "ubw", radius: 220 });
+  }
+
+  function updateUwb(dt) {
+    const ubw = S.ubw;
+    if (!ubw) return;
+    ubw.time += dt;
+    const scale = view.scale;
+    for (const item of ubw.schedule) {
+      if (item.done || ubw.time < item.at) continue;
+      item.done = true;
+      spawnSignatureFx("archer", item.x, item.y, 0, { kind: "blade", radius: 42 });
+      const victims = enemyUnitsOf(ubw.team).filter(
+        (unit) => Math.hypot(unit.x - item.x, unit.y - item.y) < 70 * scale,
       );
+      for (const victim of victims) {
+        const count = ubw.hits.get(victim) || 0;
+        if (count >= 6) continue;
+        ubw.hits.set(victim, count + 1);
+        damageFighter(
+          victim,
+          8,
+          Math.atan2(victim.y - item.y, victim.x - item.x),
+          "ultimate",
+          ubw.owner,
+        );
+      }
+      spawnRing(item.x, item.y, 6 * scale, 56 * scale, 0.3, "255, 170, 140", 1.4);
     }
+    if (ubw.time >= ubw.duration) S.ubw = null;
+  }
+
+  function drawUwbOverlay(t) {
+    const ubw = S.ubw;
+    if (!ubw) return;
+    const fade = clamp(Math.min(ubw.time / 0.4, (ubw.duration - ubw.time) / 0.6), 0, 1);
+    if (fade <= 0) return;
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    const glow = ctx.createRadialGradient(
+      view.w / 2,
+      view.h * 0.62,
+      0,
+      view.w / 2,
+      view.h * 0.62,
+      Math.max(view.w, view.h) * 0.72,
+    );
+    glow.addColorStop(0, `rgba(255, 138, 96, ${0.16 * fade})`);
+    glow.addColorStop(0.5, `rgba(180, 48, 48, ${0.1 * fade})`);
+    glow.addColorStop(1, "rgba(40, 4, 10, 0)");
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, view.w, view.h);
+    // A faint horizon of planted blades.
+    ctx.strokeStyle = `rgba(255, 196, 160, ${0.22 * fade})`;
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 40; i += 1) {
+      const x = (i / 40) * view.w + Math.sin(t * 0.7 + i) * 6;
+      const h = 16 + ((i * 37) % 26);
+      ctx.beginPath();
+      ctx.moveTo(x, view.h * 0.78);
+      ctx.lineTo(x + 1.5, view.h * 0.78 - h);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /* ------------------------------------------------------------------
+     Cyrene — 追忆 / 乐土结界 / 忆灵
+     ------------------------------------------------------------------ */
+
+  function castCyreneField(me, x, y) {
+    const scale = view.scale;
+    S.zones.push({
+      kind: "bloom",
+      x,
+      y,
+      r: 152 * scale,
+      life: 4,
+      maxLife: 4,
+      team: me.team,
+      owner: me,
+      pulse: 0,
+      tick: 0.18,
+      hits: 0,
+    });
+    spawnRing(x, y, 12 * scale, 152 * scale, 0.5, "199, 155, 255", 2.4);
+    spawnRing(x, y, 6 * scale, 92 * scale, 0.42, "255, 179, 224", 1.6);
+    spawnSignatureFx("cyrene", x, y, 0, { kind: "bloom", radius: 152 });
+    bus.emit("ability:cast", { ability: "cyrene.field", caster: me, x, y });
+    S.screenFlash = Math.max(S.screenFlash, 0.1);
+    S.screenFlashRgb = "199, 155, 255";
+    S.shake = Math.max(S.shake, 3.4);
+  }
+
+  function updateZones(dt) {
+    if (!S.zones.length) return;
+    for (const zone of S.zones) {
+      zone.life -= dt;
+      zone.pulse += dt * 2.2;
+      // Bloom fields pulse damage into every enemy standing inside.
+      if (zone.kind === "bloom" && zone.life > 0) {
+        zone.tick -= dt;
+        if (zone.tick <= 0) {
+          zone.tick = 0.55;
+          zone.hits += 1;
+          const victims = enemyUnitsOf(zone.team);
+          for (const victim of victims) {
+            if (!victim || victim.dead) continue;
+            if (Math.hypot(victim.x - zone.x, victim.y - zone.y) > zone.r) continue;
+            const angle = Math.atan2(victim.y - zone.y, victim.x - zone.x);
+            damageFighter(victim, 9, angle, "technique", zone.owner);
+          }
+          spawnRing(zone.x, zone.y, zone.r * 0.2, zone.r * 0.9, 0.34, "255, 196, 236", 1.6);
+        }
+      }
+    }
+    S.zones = S.zones.filter((zone) => zone.life > 0);
+  }
+
+  function drawZones(t) {
+    if (!S.zones.length) return;
+    ctx.save();
+    for (const zone of S.zones) {
+      const fade = clamp(Math.min(zone.life / 0.5, (zone.maxLife - zone.life) / 0.28), 0, 1);
+      const r = zone.r;
+      ctx.globalCompositeOperation = "lighter";
+      const fill = ctx.createRadialGradient(zone.x, zone.y, r * 0.1, zone.x, zone.y, r);
+      fill.addColorStop(0, `rgba(255, 179, 224, ${0.1 * fade})`);
+      fill.addColorStop(0.6, `rgba(199, 155, 255, ${0.07 * fade})`);
+      fill.addColorStop(1, "rgba(159, 224, 255, 0)");
+      ctx.fillStyle = fill;
+      ctx.beginPath();
+      ctx.arc(zone.x, zone.y, r, 0, TAU);
+      ctx.fill();
+
+      ctx.strokeStyle = `rgba(255, 196, 236, ${0.55 * fade})`;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(zone.x, zone.y, r * (0.97 + Math.sin(zone.pulse) * 0.012), 0, TAU);
+      ctx.stroke();
+
+      // Rotating rune ticks on the boundary.
+      ctx.save();
+      ctx.translate(zone.x, zone.y);
+      ctx.rotate(zone.pulse * 0.5);
+      ctx.strokeStyle = `rgba(199, 155, 255, ${0.5 * fade})`;
+      ctx.lineWidth = 1.2;
+      for (let i = 0; i < 16; i += 1) {
+        const a = (i / 16) * TAU;
+        const long = i % 4 === 0;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * r * 0.985, Math.sin(a) * r * 0.985);
+        ctx.lineTo(Math.cos(a) * r * (long ? 0.9 : 0.95), Math.sin(a) * r * (long ? 0.9 : 0.95));
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Floating petals inside the field.
+      for (let i = 0; i < 7; i += 1) {
+        const a = (i / 7) * TAU + zone.pulse * (0.7 + i * 0.11);
+        const rr = r * (0.35 + ((i * 29) % 55) / 100);
+        const px = zone.x + Math.cos(a) * rr;
+        const py = zone.y + Math.sin(a) * rr * 0.86;
+        ctx.fillStyle = `rgba(255, 179, 224, ${0.5 * fade})`;
+        ctx.beginPath();
+        ctx.ellipse(px, py, 3.2 * view.scale, 1.5 * view.scale, a, 0, TAU);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  function castCyreneUltimate(attacker, target) {
+    if (!attacker) return;
+    const scale = view.scale;
+    S.memoSprite = {
+      owner: attacker,
+      team: attacker.team,
+      angle: -Math.PI / 2,
+      life: 9,
+      maxLife: 9,
+      cd: 0.7,
+      r: 10 * scale,
+      x: attacker.x,
+      y: attacker.y,
+    };
+    S.cyrenePulses = [0.18, 0.78, 1.38];
+    bus.emit("ability:cast", { ability: "cyrene.ultimate", caster: attacker, target });
+    S.screenFlash = Math.max(S.screenFlash, 0.28);
+    S.screenFlashRgb = "255, 179, 224";
+    S.darkPulse = Math.max(S.darkPulse, 0.24);
+    S.shake = Math.max(S.shake, 16);
+    S.hitStop = Math.max(S.hitStop, 0.1);
+    S.hitStopPeak = Math.max(S.hitStopPeak, S.hitStop);
+    spawnRing(attacker.x, attacker.y, attacker.r * 0.4, 520 * scale, 1.1, "255, 179, 224", 3);
+    spawnSignatureFx("cyrene", attacker.x, attacker.y, 0, { kind: "sea", radius: 260 });
+  }
+
+  function updateMemoSprite(dt) {
+    // Ultimate pulses of true damage.
+    if (S.cyrenePulses && S.cyrenePulses.length) {
+      for (let i = S.cyrenePulses.length - 1; i >= 0; i -= 1) {
+        S.cyrenePulses[i] -= dt;
+        if (S.cyrenePulses[i] > 0) continue;
+        S.cyrenePulses.splice(i, 1);
+        const sprite = S.memoSprite;
+        const team = sprite ? sprite.team : red ? red.team : "red";
+        const owner = sprite ? sprite.owner : null;
+        const cx = sprite ? sprite.x : camera.x;
+        const cy = sprite ? sprite.y : camera.y;
+        spawnRing(cx, cy, 20 * view.scale, 460 * view.scale, 0.85, "255, 196, 236", 3);
+        for (const victim of enemyUnitsOf(team)) {
+          const angle = Math.atan2(victim.y - cy, victim.x - cx);
+          damageFighter(victim, 17, angle, "ultimate", owner);
+          spawnRing(victim.x, victim.y, victim.r * 0.3, victim.r * 4.2, 0.4, "255, 214, 245", 2);
+        }
+        S.shake = Math.max(S.shake, 13);
+        S.screenFlash = Math.max(S.screenFlash, 0.18);
+        S.screenFlashRgb = "255, 196, 236";
+      }
+    }
+
+    const sprite = S.memoSprite;
+    if (!sprite) return;
+    sprite.life -= dt;
+    if (sprite.life <= 0) {
+      S.memoSprite = null;
+      return;
+    }
+    const owner = sprite.owner;
+    if (!owner || owner.dead) {
+      S.memoSprite = null;
+      return;
+    }
+    sprite.angle += dt * 1.9;
+    sprite.x = owner.x + Math.cos(sprite.angle) * (owner.r + 26 * view.scale);
+    sprite.y = owner.y + Math.sin(sprite.angle) * (owner.r + 20 * view.scale);
+    sprite.cd -= dt;
+    if (sprite.cd <= 0) {
+      const targets = enemyUnitsOf(sprite.team);
+      if (targets.length) {
+        const nearest = targets.reduce((best, unit) =>
+          Math.hypot(unit.x - sprite.x, unit.y - sprite.y) <
+          Math.hypot(best.x - sprite.x, best.y - sprite.y)
+            ? unit
+            : best,
+        );
+        const angle = Math.atan2(nearest.y - sprite.y, nearest.x - sprite.x);
+        beams.push({
+          x1: sprite.x,
+          y1: sprite.y,
+          x2: nearest.x,
+          y2: nearest.y,
+          life: 0.2,
+          maxLife: 0.2,
+          color: "#ffc4ec",
+          rgb: "255, 196, 236",
+          width: 2.4,
+        });
+        damageFighter(nearest, 6, angle, "technique", owner);
+      }
+      sprite.cd = 1.15;
+    }
+  }
+
+  function drawMemoSprite(t) {
+    const sprite = S.memoSprite;
+    if (!sprite) return;
+    const fade = clamp(sprite.life / 0.6, 0, 1);
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    const pulse = 0.6 + 0.4 * Math.sin(t * 6 + sprite.angle);
+    const glow = ctx.createRadialGradient(sprite.x, sprite.y, 0, sprite.x, sprite.y, sprite.r * 3.4);
+    glow.addColorStop(0, `rgba(255, 236, 250, ${0.9 * fade})`);
+    glow.addColorStop(0.4, `rgba(255, 179, 224, ${0.5 * fade})`);
+    glow.addColorStop(1, "rgba(199, 155, 255, 0)");
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(sprite.x, sprite.y, sprite.r * 3.4, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = `rgba(255, 255, 255, ${0.95 * fade})`;
+    ctx.beginPath();
+    ctx.arc(sprite.x, sprite.y, sprite.r * (0.8 + pulse * 0.15), 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = `rgba(199, 155, 255, ${0.7 * fade})`;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(sprite.x, sprite.y, sprite.r * 2.1, sprite.angle, sprite.angle + 2.2);
+    ctx.stroke();
+    ctx.restore();
   }
 
   function castExcalibur(attacker, target) {
@@ -6297,22 +6832,6 @@
     spawnRing(target.x, target.y, target.r * 0.3, target.r * 5.2, 0.5, palette.rgb, 2);
   }
 
-  function castShieldImpact(attacker, target) {
-    const palette = attacker.palette;
-    const angle = Math.atan2(target.y - attacker.y, target.x - attacker.x);
-    damageFighter(target, 22, angle, "ultimate", attacker);
-    healFighter(attacker, 22);
-    grantShield(attacker, 15, 5);
-    S.screenFlash = Math.max(S.screenFlash, 0.14);
-    S.screenFlashRgb = "255, 246, 208";
-    S.shake = Math.max(S.shake, 11);
-
-    spawnRing(attacker.x, attacker.y, attacker.r * 0.6, attacker.r * 5.8, 0.7, palette.rgb, 2.8);
-    spawnRing(attacker.x, attacker.y, attacker.r * 0.3, attacker.r * 3.4, 0.5, "255, 250, 222", 1.4);
-    spawnBurst(attacker.x, attacker.y, palette, 22, 230);
-    spawnBurst(target.x, target.y, palette, 15, 200);
-  }
-
   function updateProjectiles(dt) {
     const keep = [];
 
@@ -6355,6 +6874,17 @@
           }
         }
       } else {
+        // Homing shots steer toward their locked target.
+        if (shot.homing && !shot.homing.dead) {
+          const desired = Math.atan2(shot.homing.y - shot.y, shot.homing.x - shot.x);
+          const current = Math.atan2(shot.vy, shot.vx);
+          const turn = clamp(angleDiff(desired, current), -7.5 * dt, 7.5 * dt);
+          const speed = Math.hypot(shot.vx, shot.vy) || 1;
+          const next = current + turn;
+          shot.vx = Math.cos(next) * speed;
+          shot.vy = Math.sin(next) * speed;
+          shot.angle = next;
+        }
         shot.x += shot.vx * dt;
         shot.y += shot.vy * dt;
       }
@@ -6685,6 +7215,12 @@
 
   function damageFighter(target, baseDamage, angle, kind, source = null) {
     if (!target || target.dead || S.phase !== "battle") return false;
+    // Dodge i-frames: a well-timed dash cancels the hit entirely.
+    if ((target.invulnTimer || 0) > 0 && kind !== "domain") {
+      target.evadeFlash = Math.max(target.evadeFlash || 0, 0.18);
+      spawnRing(target.x, target.y, target.r * 0.5, target.r * 2.2, 0.24, "220, 240, 255", 1.4);
+      return false;
+    }
     bus.emit("combat:hit", {
       target,
       source,
@@ -6713,8 +7249,8 @@
         ? rand(kind === "domain" ? 0.94 : 0.9, kind === "domain" ? 1.06 : 1.1)
         : 1;
     let damageValue = baseDamage * enrage * variance;
-    if (target.charId === "thorn") damageValue *= 0.9;
-    if (target.charId === "aegis") damageValue *= 0.88;
+    if (target.charId === "archer") damageValue *= 0.94;
+    if (target.charId === "cyrene") damageValue *= 0.9;
     if (target.isSummon && target.charId === "mahoraga") {
       target.adaptStacks = Math.min(6, (target.adaptStacks || 0) + 1);
       damageValue *= 1 - target.adaptStacks * 0.035;
@@ -6723,6 +7259,21 @@
     if (target.charId === "umbra") damageValue *= 0.9;
 
     let absorbed = 0;
+    // Guard stance: a raised shield soaks most of the incoming hit.
+    if (target.guardTimer > 0) {
+      damageValue *= 0.28;
+      if (source) {
+        spawnRing(
+          target.x,
+          target.y,
+          target.r * 0.9,
+          target.r * 2.4,
+          0.22,
+          target.charId === "archer" ? "159, 216, 255" : "255, 196, 236",
+          2,
+        );
+      }
+    }
     if (target.shield > 0) {
       absorbed = Math.min(target.shield, damageValue);
       target.shield -= absorbed;
@@ -6915,9 +7466,24 @@
       gainMeter(target, 4);
     }
 
-    if (kind === "melee" && source && !source.dead && target.charId === "thorn" && S.phase === "battle") {
-      spawnBurst(source.x, source.y, target.palette, 7, 100);
-      damageFighter(source, 4, angle + Math.PI, "reflect", null);
+    // Archer's projection builds up on every landed hit.
+    if (source && source.charId === "archer" && damage > 0) {
+      if (!source.projectionReady) {
+        source.projectionStacks = (source.projectionStacks || 0) + 1;
+        if (source.projectionStacks >= 3) {
+          source.projectionStacks = 0;
+          source.projectionReady = true;
+          spawnRing(
+            source.x,
+            source.y,
+            source.r * 0.4,
+            source.r * 3.6,
+            0.34,
+            "159, 216, 255",
+            1.8,
+          );
+        }
+      }
     }
 
     return true;
@@ -7154,6 +7720,126 @@
     return { x: aim.x, y: aim.y, vx: 0, vy: 0, r: 0, dead: false, team: "blue" };
   }
 
+  /* ------------------------------------------------------------------
+     Cinematic camera and skill showcase
+     ------------------------------------------------------------------ */
+
+  function updateCine(dt) {
+    const cine = S.cine;
+    if (!cine) return;
+    const target = Number.isFinite(cine.targetZoom) ? cine.targetZoom : 1;
+    const speed = 1 - Math.exp(-4.2 * dt);
+    cine.zoom += (target - cine.zoom) * speed;
+    if (Math.abs(cine.zoom - target) < 0.002) cine.zoom = target;
+    if (cine.punch > 0) {
+      cine.punch = Math.max(0, cine.punch - dt * 2.4);
+      cine.zoom += Math.sin(cine.punch * 26) * cine.punch * 0.012;
+    }
+  }
+
+  function setCine(options = {}) {
+    if (!S.cine) S.cine = { zoom: 1, targetZoom: 1, focus: null, punch: 0 };
+    if (options.reset) {
+      S.cine = options.keep ? S.cine : { zoom: 1, targetZoom: 1, focus: null, punch: 0 };
+      return;
+    }
+    if (Number.isFinite(options.zoom)) S.cine.targetZoom = options.zoom;
+    if (options.focus) S.cine.focus = { x: options.focus.x, y: options.focus.y };
+    if (options.clearFocus) S.cine.focus = null;
+    if (options.punch) S.cine.punch = Math.max(S.cine.punch || 0, options.punch);
+  }
+
+  function showcaseSteps(character) {
+    const steps = [
+      { key: "attack", label: character.attack.name, sub: "普通攻击" },
+      { key: "tactical", label: character.tactical.name, sub: "战术" },
+      { key: "ultimate", label: character.ultimate.name, sub: "终结技" },
+    ];
+    if (character.guard) {
+      steps.splice(2, 0, { key: "guard", label: character.guard.name, sub: "格挡" });
+    }
+    if (character.domain) {
+      steps.push({ key: "domain", label: character.domain.name, sub: "领域展开" });
+    }
+    return steps;
+  }
+
+  function enterShowcase(characterId) {
+    const character = getCharacter(characterId);
+    if (!character) return;
+    if (S.mode !== "training") enterTraining();
+    setupTrainingArena(character.id);
+    S.showcase = {
+      active: true,
+      characterId: character.id,
+      steps: showcaseSteps(character),
+      index: -1,
+      timer: 1.4,
+      transition: true,
+    };
+    setCine({ reset: true });
+    setCine({ zoom: 1.12 });
+    refreshStatus();
+    showShowcaseCard(character.name, `${character.en} · 技能演示`);
+  }
+
+  function exitShowcase() {
+    S.showcase = null;
+    setCine({ reset: true });
+    hideShowcaseCard();
+  }
+
+  function updateShowcase(dt) {
+    const sc = S.showcase;
+    if (!sc || !sc.active) return;
+    if (S.paused || modalOpen) return;
+    sc.timer -= dt;
+    if (sc.timer > 0) return;
+
+    sc.index += 1;
+    if (sc.index >= sc.steps.length) {
+      sc.index = -1;
+      sc.timer = 1.8;
+      showShowcaseCard("演示结束", "SHOWCASE COMPLETE");
+      setCine({ zoom: 1.06 });
+      return;
+    }
+
+    const step = sc.steps[sc.index];
+    showShowcaseCard(step.label, step.sub);
+    if (red) {
+      red.meter = red.meterMax;
+      red.meterReady = true;
+      updateMeterHud(red);
+    }
+    if (step.key === "attack") trainingBasicAttack();
+    else if (step.key === "tactical") trainingTactical();
+    else if (step.key === "guard") castGuard(red);
+    else if (step.key === "ultimate") trainingUltimate();
+    else if (step.key === "domain") trainingDomain();
+
+    const heavy = step.key === "ultimate" || step.key === "domain";
+    sc.timer = heavy ? 3.6 : 2.1;
+    setCine({ zoom: heavy ? 1.32 : 1.16, punch: 0.6 });
+    if (red) S.cine.focus = { x: red.x, y: red.y };
+  }
+
+  function showShowcaseCard(title, subtitle) {
+    if (!UI.showcaseCard) return;
+    UI.showcaseCard.hidden = false;
+    if (UI.showcaseTitle) UI.showcaseTitle.textContent = title;
+    if (UI.showcaseSub) UI.showcaseSub.textContent = subtitle;
+    UI.showcaseCard.classList.remove("is-in");
+    void UI.showcaseCard.offsetWidth;
+    UI.showcaseCard.classList.add("is-in");
+  }
+
+  function hideShowcaseCard() {
+    if (!UI.showcaseCard) return;
+    UI.showcaseCard.hidden = true;
+    UI.showcaseCard.classList.remove("is-in");
+  }
+
   function enterTraining() {
     if (S.mode === "pve") exitPve();
     if (S.mode === "training") {
@@ -7236,7 +7922,7 @@
     if (!UI.hordeCharacter) return;
     UI.hordeCharacter.innerHTML = CHARACTER_ORDER.map((id) => {
       const character = getCharacter(id);
-      return `<option value="${id}">${escapeHtml(character.name)} · ${character.en}</option>`;
+      return `<option value="${character.id}">${escapeHtml(character.name)} · ${character.en}</option>`;
     }).join("");
   }
 
@@ -7251,6 +7937,11 @@
     floaters = [];
     echoes = [];
     bolts = [];
+    S.zones = [];
+    S.ubw = null;
+    S.memoSprite = null;
+    S.cyrenePulses = [];
+    S.sigFx = [];
   }
 
   function clearHordeOverlays() {
@@ -7937,14 +8628,10 @@
       addEchoAt(red.x, red.y, red.r, red);
       spawnBurst(red.x, red.y, red.palette, 15, 175);
       spawnRing(red.x, red.y, red.r * 0.3, red.r * 2.5, 0.32, red.palette.rgb, 1.5);
-    } else if (red.charId === "thorn") {
-      grantShield(red, 28, 4.5);
-      spawnBurst(red.x, red.y, red.palette, 14, 120);
-      spawnRing(red.x, red.y, red.r * 0.7, red.r * 2.8, 0.5, red.palette.rgb, 1.8);
-    } else if (red.charId === "aegis") {
-      grantShield(red, 35, 5);
-      spawnBurst(red.x, red.y, red.palette, 16, 140);
-      spawnRing(red.x, red.y, red.r * 0.7, red.r * 3, 0.5, red.palette.rgb, 2);
+    } else if (red.charId === "archer") {
+      fireHoundArrow(red, aimTarget);
+    } else if (red.charId === "cyrene") {
+      castCyreneField(red, aim.x, aim.y);
     }
     S.horde.cooldowns.tactical = 1.6;
     showSkillToast(red.char, red.char.tactical.name, "战术");
@@ -7963,10 +8650,10 @@
       fireTechniqueProjectile(red, aimTarget, "purple");
     } else {
       const mob = hordeNearestMob(560 * scale, red);
-      if (mob && red.charId === "thorn") castThornField(red, mob);
+      if (mob && red.charId === "archer") castUnlimitedBladeWorks(red, mob);
       else if (mob && red.charId === "volt") castExcalibur(red, mob);
       else if (mob && red.charId === "umbra") castAcheronFourPhases(red, mob);
-      else if (mob && red.charId === "aegis") castShieldImpact(red, mob);
+      else if (mob && red.charId === "cyrene") castCyreneUltimate(red, mob);
       else {
         hordeDamageArea(aim.x, aim.y, 230 * scale, 34, red.palette.rgb, red.palette.color);
         triggerImpactLines(red.palette.rgb, 1.1);
@@ -8332,6 +9019,11 @@
     floaters = [];
     echoes = [];
     bolts = [];
+    S.zones = [];
+    S.ubw = null;
+    S.memoSprite = null;
+    S.cyrenePulses = [];
+    S.sigFx = [];
 
     if (UI.blackFlash) {
       window.clearTimeout(blackFlashTimer);
@@ -8889,14 +9581,10 @@
       }
       grantShield(me, 19, 3);
       if (!me.meterReady) gainMeter(me, 3);
-    } else if (char.id === "thorn") {
-      grantShield(me, 28, 4.5);
-      spawnBurst(me.x, me.y, me.palette, 14, 120);
-      spawnRing(me.x, me.y, me.r * 0.7, me.r * 2.8, 0.5, me.palette.rgb, 1.8);
-    } else if (char.id === "aegis") {
-      grantShield(me, 35, 5);
-      spawnBurst(me.x, me.y, me.palette, 16, 140);
-      spawnRing(me.x, me.y, me.r * 0.7, me.r * 3, 0.5, me.palette.rgb, 2);
+    } else if (char.id === "archer") {
+      fireHoundArrow(me, blue);
+    } else if (char.id === "cyrene") {
+      castCyreneField(me, blue.x, blue.y);
     }
 
     if (!free) me.tacticCd = tactic.cooldown;
@@ -9016,10 +9704,11 @@
       return;
     }
     if (char.id !== "umbra") showSkillToast(char, ultimate.name, "终结");
-    if (char.id === "thorn") castThornField(me, blue);
+    triggerImpactLines(me.palette.rgb, 0.85);
+    if (char.id === "archer") castUnlimitedBladeWorks(me, blue);
     else if (char.id === "volt") castExcalibur(me, blue);
     else if (char.id === "umbra") castAcheronUltimate(me, blue);
-    else if (char.id === "aegis") castShieldImpact(me, blue);
+    else if (char.id === "cyrene") castCyreneUltimate(me, blue);
     me.meter = 0;
     me.meterReady = false;
     S.hitStop = Math.max(S.hitStop, 0.05);
@@ -9121,6 +9810,15 @@
     else if (type === "domain") trainingDomain();
     else if (type === "combo") trainingCombo();
     else if (type === "teleport") trainingTeleport();
+    else if (type === "dodge") {
+      const dir = trainingMoveDirection();
+      if (castDodge(red, dir.x, dir.y)) setTrainingHint("闪避", 0.45);
+    } else if (type === "guard") {
+      if (castGuard(red)) setTrainingHint("格挡", 0.45);
+    } else if (type === "lock" || type === "lockOn") {
+      cycleLockTarget();
+      setTrainingHint(lockTarget ? `锁定 ${lockTarget.name}` : "取消锁定", 0.9);
+    }
   }
 
   function changeTrainingCharacter(characterId) {
@@ -9145,7 +9843,7 @@
     const options = CHARACTER_ORDER.filter((id) => CHARACTERS[id] && !CHARACTERS[id].summonOnly)
       .map((id) => {
         const character = getCharacter(id);
-        return `<option value="${id}">${escapeHtml(character.name)} · ${character.en}</option>`;
+        return `<option value="${character.id}">${escapeHtml(character.name)} · ${character.en}</option>`;
       })
       .join("");
     UI.pvePlayerSelect.innerHTML = options;
@@ -9285,6 +9983,16 @@
   }
 
   function getPveAim() {
+    if (lockTarget && !lockTarget.dead) {
+      return { x: lockTarget.x, y: lockTarget.y };
+    }
+    if (playerInput) {
+      const stickAim = playerInput.aim();
+      if (stickAim && Math.hypot(stickAim.x, stickAim.y) > 0.15) {
+        const reach = Math.max(view.w, view.h) * 0.75;
+        return { x: red.x + stickAim.x * reach, y: red.y + stickAim.y * reach };
+      }
+    }
     if (S.pve.mouse.set) {
       return {
         x: clamp(S.pve.mouse.x, -1e6, 1e6),
@@ -9302,8 +10010,9 @@
     if (!rect.width || !rect.height) return;
     const screenX = ((event.clientX - rect.left) / rect.width) * view.w;
     const screenY = ((event.clientY - rect.top) / rect.height) * view.h;
-    S.pve.mouse.x = camera.x + (screenX - view.w / 2);
-    S.pve.mouse.y = camera.y + (screenY - view.h / 2);
+    const zoom = S.cine ? S.cine.zoom || 1 : 1;
+    S.pve.mouse.x = camera.x + (screenX - view.w / 2) / zoom;
+    S.pve.mouse.y = camera.y + (screenY - view.h / 2) / zoom;
     S.pve.mouse.set = true;
     if (
       document.activeElement &&
@@ -9330,6 +10039,11 @@
       if (keys.has("down") || touch.down) dirY += 1;
       if (keys.has("left") || touch.left) dirX -= 1;
       if (keys.has("right") || touch.right) dirX += 1;
+      if (playerInput) {
+        const stick = playerInput.axis();
+        dirX += stick.x;
+        dirY += stick.y;
+      }
       moveFighter(me, dirX, dirY, dt, 1.06, 10);
     }
 
@@ -9415,6 +10129,19 @@
       const button = UI.pveSkillButtons.find((entry) => entry.dataset.pveSkill === type);
       if (button) button.classList.toggle("is-unavailable", !!unavailable);
     };
+    for (const button of UI.pveSkillButtons) {
+      const type = button.dataset.pveSkill;
+      if (type === "guard") {
+        const label = button.querySelector("strong");
+        if (label) label.textContent = char.guard?.name || "格挡";
+        const meta = button.querySelector("em");
+        if (meta) meta.textContent = (me.guardCd || 0) > 0 ? `冷却 ${me.guardCd.toFixed(1)}s` : "减伤";
+      }
+      if (type === "dodge") {
+        const meta = button.querySelector("em");
+        if (meta) meta.textContent = (me.dodgeCd || 0) > 0 ? `冷却 ${me.dodgeCd.toFixed(1)}s` : "无敌帧";
+      }
+    }
     const threshold = ultimate?.threshold || 0;
     const ultimateCharged =
       me.meterReady ||
@@ -9449,6 +10176,7 @@
   }
 
   function pveTarget() {
+    if (lockTarget && !lockTarget.dead) return lockTarget;
     return nearestEnemy(red) || blue;
   }
 
@@ -9753,6 +10481,89 @@
     else if (type === "ultimate") pveUltimate();
     else if (type === "domain") pveDomain();
     else if (type === "teleport") pveTeleport();
+    else if (type === "dodge") pveDodge();
+    else if (type === "guard") pveGuard();
+    else if (type === "lockOn") pveLockOn();
+  }
+
+  /* ------------------------------------------------------------------
+     Input layer wiring: bindings, gamepad, dodge / guard / lock-on
+     ------------------------------------------------------------------ */
+
+  function initInput() {
+    if (typeof window.BallArenaInput !== "function") return;
+    playerInput = new window.BallArenaInput({
+      onAction: handleGamepadAction,
+      isBlocked: () => S.paused || modalOpen,
+    });
+  }
+
+  function handleGamepadAction(action) {
+    if (S.paused || modalOpen) return;
+    if (S.mode === "pve" && S.pve.active) {
+      castPveSkill(action);
+    } else if (S.mode === "training" && S.training.active) {
+      castTrainingSkill(action === "lockOn" ? "lock" : action);
+    }
+  }
+
+  function pveEnemies() {
+    return enemyUnitsOf("red");
+  }
+
+  function cycleLockTarget() {
+    const candidates = pveEnemies();
+    if (!candidates.length) {
+      lockTarget = null;
+      return;
+    }
+    const index = candidates.indexOf(lockTarget);
+    lockTarget = candidates[(index + 1) % candidates.length];
+  }
+
+  function pveMoveDirection() {
+    let x = 0;
+    let y = 0;
+    const keys = S.pve.keys;
+    const touch = S.pve.touchMove;
+    if (keys.has("up") || touch.up) y -= 1;
+    if (keys.has("down") || touch.down) y += 1;
+    if (keys.has("left") || touch.left) x -= 1;
+    if (keys.has("right") || touch.right) x += 1;
+    if (playerInput) {
+      const stick = playerInput.axis();
+      x += stick.x;
+      y += stick.y;
+    }
+    const len = Math.hypot(x, y);
+    if (len < 0.01) return { x: 0, y: 0 };
+    return { x: x / len, y: y / len };
+  }
+
+  function pveDodge() {
+    if (!pveAbilityReady()) return;
+    const dir = pveMoveDirection();
+    if (castDodge(red, dir.x, dir.y)) {
+      setPveHint("闪避", 0.45);
+      updatePvePanel();
+    } else {
+      setPveHint(`闪避冷却 ${(red.dodgeCd || 0).toFixed(1)}s`, 0.9);
+    }
+  }
+
+  function pveGuard() {
+    if (!pveAbilityReady()) return;
+    if (castGuard(red)) {
+      setPveHint("格挡", 0.45);
+      updatePvePanel();
+    } else {
+      setPveHint(`格挡冷却 ${(red.guardCd || 0).toFixed(1)}s`, 0.9);
+    }
+  }
+
+  function pveLockOn() {
+    cycleLockTarget();
+    setPveHint(lockTarget ? `锁定 ${lockTarget.name}` : "取消锁定", 0.9);
   }
 
   function handlePveKey(event) {
@@ -9767,7 +10578,17 @@
     const key = String(event.key || "").toLowerCase();
     const move = trainingMoveFromCode(event.code) || trainingMoveFromKey(key);
     const action = trainingActionFromEvent(event);
-    const actions = ["j", "f", "k", "l", "u", "h"];
+    const actions = [
+      "attack",
+      "skill",
+      "tactical",
+      "ultimate",
+      "domain",
+      "teleport",
+      "dodge",
+      "guard",
+      "lockOn",
+    ];
     if (isFormControl) {
       if (!move && !actions.includes(action)) return false;
       if (target.blur) target.blur();
@@ -9779,18 +10600,25 @@
     }
     if (actions.includes(action)) {
       event.preventDefault();
+      if (playerInput) playerInput.buffer(action);
       castPveSkill(
-        action === "j"
+        action === "attack"
           ? "basic"
-          : action === "f"
+          : action === "skill"
             ? "melee"
-            : action === "k"
+            : action === "tactical"
               ? "tactical"
-              : action === "l"
+              : action === "ultimate"
                 ? "ultimate"
-                : action === "u"
+                : action === "domain"
                   ? "domain"
-                  : "teleport",
+                  : action === "teleport"
+                    ? "teleport"
+                    : action === "dodge"
+                      ? "dodge"
+                      : action === "guard"
+                        ? "guard"
+                        : "lockOn",
       );
       return true;
     }
@@ -9817,8 +10645,9 @@
     if (!rect.width || !rect.height) return;
     const screenX = ((event.clientX - rect.left) / rect.width) * view.w;
     const screenY = ((event.clientY - rect.top) / rect.height) * view.h;
-    S.training.mouse.x = camera.x + (screenX - view.w / 2);
-    S.training.mouse.y = camera.y + (screenY - view.h / 2);
+    const zoom = S.cine ? S.cine.zoom || 1 : 1;
+    S.training.mouse.x = camera.x + (screenX - view.w / 2) / zoom;
+    S.training.mouse.y = camera.y + (screenY - view.h / 2) / zoom;
     S.training.mouse.set = true;
     if (
       document.activeElement &&
@@ -9858,17 +10687,25 @@
   }
 
   function trainingActionFromEvent(event) {
+    if (playerInput) {
+      const mapped = playerInput.actionForCode(event.code);
+      if (mapped) return mapped;
+    }
     const byCode = {
-      KeyJ: "j",
-      KeyF: "f",
-      KeyK: "k",
-      KeyL: "l",
-      KeyU: "u",
-      KeyG: "g",
-      KeyH: "h",
-      KeyR: "r",
+      KeyJ: "attack",
+      KeyF: "skill",
+      KeyK: "tactical",
+      KeyL: "ultimate",
+      KeyU: "domain",
+      KeyG: "combo",
+      KeyH: "teleport",
+      KeyR: "reset",
+      ShiftLeft: "dodge",
+      ShiftRight: "dodge",
+      KeyQ: "guard",
+      Tab: "lockOn",
     };
-    return byCode[event.code] || String(event.key || "").toLowerCase();
+    return byCode[event.code] || null;
   }
 
   function handleTrainingKey(event) {
@@ -9884,7 +10721,20 @@
     const move = trainingMoveFromCode(event.code) || trainingMoveFromKey(key);
     const action = trainingActionFromEvent(event);
     const isTrainingAction =
-      !!move || ["j", "f", "k", "l", "u", "g", "h", "r"].includes(action);
+      !!move ||
+      [
+        "attack",
+        "skill",
+        "tactical",
+        "ultimate",
+        "domain",
+        "combo",
+        "teleport",
+        "reset",
+        "dodge",
+        "guard",
+        "lockOn",
+      ].includes(action);
 
     if (isFormControl) {
       // After choosing a character or toggling free-cast, the select/checkbox can
@@ -9900,47 +10750,88 @@
       return true;
     }
 
-    if (action === "j") {
+    if (action === "attack") {
       event.preventDefault();
+      if (playerInput) playerInput.buffer(action);
       trainingBasicAttack();
       return true;
     }
-    if (action === "f") {
+    if (action === "skill") {
       event.preventDefault();
       trainingMelee();
       return true;
     }
-    if (action === "k") {
+    if (action === "tactical") {
       event.preventDefault();
       trainingTactical();
       return true;
     }
-    if (action === "l") {
+    if (action === "ultimate") {
       event.preventDefault();
       trainingUltimate();
       return true;
     }
-    if (action === "u") {
+    if (action === "dodge") {
+      event.preventDefault();
+      if (castDodge(red, trainingMoveDirection().x, trainingMoveDirection().y)) {
+        setTrainingHint("闪避", 0.45);
+      } else {
+        setTrainingHint(`闪避冷却 ${(red.dodgeCd || 0).toFixed(1)}s`, 0.9);
+      }
+      return true;
+    }
+    if (action === "guard") {
+      event.preventDefault();
+      if (castGuard(red)) setTrainingHint("格挡", 0.45);
+      else setTrainingHint(`格挡冷却 ${(red.guardCd || 0).toFixed(1)}s`, 0.9);
+      return true;
+    }
+    if (action === "lockOn") {
+      event.preventDefault();
+      cycleLockTarget();
+      setTrainingHint(lockTarget ? `锁定 ${lockTarget.name}` : "取消锁定", 0.9);
+      return true;
+    }
+    if (action === "domain") {
       event.preventDefault();
       trainingDomain();
       return true;
     }
-    if (action === "h") {
+    if (action === "teleport") {
       event.preventDefault();
       trainingTeleport();
       return true;
     }
-    if (action === "g") {
+    if (action === "combo") {
       event.preventDefault();
       trainingCombo();
       return true;
     }
-    if (action === "r") {
+    if (action === "reset") {
       event.preventDefault();
       resetTrainingDummy();
       return true;
     }
     return false;
+  }
+
+  function trainingMoveDirection() {
+    let x = 0;
+    let y = 0;
+    const keys = S.training.keys;
+    const touch = S.training.touchMove;
+    if (keys.has("up") || touch.up) y -= 1;
+    if (keys.has("down") || touch.down) y += 1;
+    if (keys.has("left") || touch.left) x -= 1;
+    if (keys.has("right") || touch.right) x += 1;
+    if (playerInput) {
+      const stick = playerInput.axis();
+      x += stick.x;
+      y += stick.y;
+    }
+    const len = Math.hypot(x, y);
+    if (len < 0.01) return { x: 0, y: 0 };
+    return { x: x / len, y: y / len };
   }
 
   function releaseTrainingMove(event) {
@@ -10059,6 +10950,16 @@
       const type = button.dataset.trainingSkill;
       button.classList.toggle("is-casting", castLocked);
       button.classList.toggle("is-unavailable", unavailable(type));
+      if (type === "guard") {
+        const label = button.querySelector("strong");
+        if (label) label.textContent = char.guard?.name || "格挡";
+        const meta = button.querySelector("em");
+        if (meta) meta.textContent = (me.guardCd || 0) > 0 ? `冷却 ${me.guardCd.toFixed(1)}s` : "减伤";
+      }
+      if (type === "dodge") {
+        const meta = button.querySelector("em");
+        if (meta) meta.textContent = (me.dodgeCd || 0) > 0 ? `冷却 ${me.dodgeCd.toFixed(1)}s` : "无敌帧";
+      }
     }
 
     updateTrainingDamage();
@@ -10223,31 +11124,68 @@
           maxLife: 1.8,
         });
         break;
-      case "thorn":
-        // 荆棘 — brambles that grow out of the ground.
-        pushSignatureFx({
-          kind: "thorn",
-          x,
-          y,
-          angle,
-          radius: (opts.radius || 80) * scale,
-          grow: 0,
-          life: 1.5,
-          maxLife: 1.5,
-        });
+      case "archer": {
+        // 投影 — a circuit of blue-white lines, a projected blade, or the
+        // reality marble tearing open.
+        const variant = opts.kind || "circuit";
+        if (variant === "blade") {
+          pushSignatureFx({
+            kind: "blade",
+            x,
+            y,
+            angle,
+            radius: (opts.radius || 42) * scale,
+            life: 0.62,
+            maxLife: 0.62,
+          });
+        } else if (variant === "ubw") {
+          pushSignatureFx({
+            kind: "ubwRift",
+            x,
+            y,
+            angle,
+            radius: (opts.radius || 220) * scale,
+            life: 1.2,
+            maxLife: 1.2,
+          });
+        } else {
+          pushSignatureFx({
+            kind: "circuit",
+            x,
+            y,
+            angle,
+            radius: (opts.radius || 46) * scale,
+            life: 0.5,
+            maxLife: 0.5,
+          });
+        }
         break;
-      case "aegis":
-        // 白银之壁 — hexagonal facets of the barrier catching the light.
-        pushSignatureFx({
-          kind: "hex",
-          x,
-          y,
-          angle,
-          radius: (opts.radius || 46) * scale,
-          life: 0.9,
-          maxLife: 0.9,
-        });
+      }
+      case "cyrene": {
+        // 涟漪 — a bloom of memory petals, or the full flower sea.
+        if ((opts.kind || "bloom") === "sea") {
+          pushSignatureFx({
+            kind: "sea",
+            x,
+            y,
+            angle,
+            radius: (opts.radius || 260) * scale,
+            life: 1.4,
+            maxLife: 1.4,
+          });
+        } else {
+          pushSignatureFx({
+            kind: "bloom",
+            x,
+            y,
+            angle,
+            radius: (opts.radius || 152) * scale,
+            life: 1.05,
+            maxLife: 1.05,
+          });
+        }
         break;
+      }
       case "mahoraga":
         // 魔虚罗 — the ground takes the weight of the summon.
         pushSignatureFx({
@@ -10305,7 +11243,7 @@
         fx.vx *= Math.exp(-1.4 * dt);
         fx.spin = (fx.spin || 0) + (fx.spinRate || 0) * dt;
       }
-      if (fx.kind === "thorn") {
+      if (fx.kind === "bloom") {
         fx.grow = Math.min(1, (fx.grow || 0) + dt * 3.6);
       }
     }
@@ -10451,45 +11389,138 @@
           ctx.restore();
           break;
         }
-        case "thorn": {
+        case "circuit": {
+          // Projection trace: a ring of snapping circuit lines.
           ctx.save();
           ctx.translate(fx.x, fx.y);
-          ctx.strokeStyle = `rgba(120, 240, 160, ${0.8 * fade})`;
-          ctx.lineWidth = 2;
-          const g = fx.grow || 0;
-          for (let i = 0; i < 7; i += 1) {
-            const a = (i / 7) * TAU + fx.seed;
-            const len = fx.radius * g * (0.6 + ((i * 37) % 40) / 100);
+          ctx.rotate(fx.angle + fx.age * 1.6);
+          ctx.strokeStyle = `rgba(159, 216, 255, ${0.85 * fade})`;
+          ctx.lineWidth = 1.4;
+          for (let ring = 0; ring < 2; ring += 1) {
+            const rad = fx.radius * (0.6 + ring * 0.45) * (0.7 + p * 0.5);
             ctx.beginPath();
-            ctx.moveTo(0, 0);
-            ctx.quadraticCurveTo(
-              Math.cos(a + 0.5) * len * 0.5,
-              Math.sin(a + 0.5) * len * 0.5,
-              Math.cos(a) * len,
-              Math.sin(a) * len,
-            );
+            for (let i = 0; i <= 8; i += 1) {
+              const a = (i / 8) * TAU;
+              const wobble = i % 2 === 0 ? 1 : 0.82;
+              const px = Math.cos(a) * rad * wobble;
+              const py = Math.sin(a) * rad * wobble;
+              if (i === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            }
+            ctx.stroke();
+          }
+          ctx.fillStyle = `rgba(255, 241, 238, ${0.7 * fade})`;
+          ctx.beginPath();
+          ctx.arc(0, 0, fx.radius * 0.1, 0, TAU);
+          ctx.fill();
+          ctx.restore();
+          break;
+        }
+        case "blade": {
+          // A projected sword falling point-first into the ground.
+          const fall = clamp(p / 0.55, 0, 1);
+          const drop = (1 - fall) * 150 * view.scale;
+          ctx.save();
+          ctx.translate(fx.x, fx.y - drop);
+          ctx.rotate(fx.angle + Math.PI / 2);
+          const len = fx.radius * 2.6;
+          const grad = ctx.createLinearGradient(0, -len * 0.5, 0, len * 0.5);
+          grad.addColorStop(0, `rgba(255, 255, 255, ${0.9 * fade})`);
+          grad.addColorStop(0.5, `rgba(255, 138, 107, ${0.85 * fade})`);
+          grad.addColorStop(1, `rgba(159, 216, 255, ${0.2 * fade})`);
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.moveTo(0, len * 0.5);
+          ctx.lineTo(-fx.radius * 0.22, -len * 0.1);
+          ctx.lineTo(0, -len * 0.5);
+          ctx.lineTo(fx.radius * 0.22, -len * 0.1);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = `rgba(255, 236, 226, ${0.8 * fade})`;
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(-fx.radius * 0.55, -len * 0.06);
+          ctx.lineTo(fx.radius * 0.55, -len * 0.06);
+          ctx.stroke();
+          ctx.restore();
+          break;
+        }
+        case "ubwRift": {
+          // The reality marble tearing open along the horizon.
+          ctx.save();
+          ctx.translate(fx.x, fx.y);
+          const spread = fx.radius * (0.2 + p * 1.05);
+          ctx.strokeStyle = `rgba(255, 138, 96, ${0.8 * (1 - p)})`;
+          ctx.lineWidth = 3.2 * (1 - p) + 0.6;
+          ctx.beginPath();
+          ctx.ellipse(0, fx.radius * 0.32, spread, spread * 0.24, 0, 0, TAU);
+          ctx.stroke();
+          ctx.strokeStyle = `rgba(255, 236, 226, ${0.55 * (1 - p)})`;
+          ctx.lineWidth = 1.2;
+          for (let i = 0; i < 18; i += 1) {
+            const a = (i / 18) * TAU + fx.seed;
+            const r0 = spread * 0.94;
+            const r1 = spread * (1.02 + ((i * 31) % 20) / 100);
+            ctx.beginPath();
+            ctx.moveTo(Math.cos(a) * r0, fx.radius * 0.32 + Math.sin(a) * r0 * 0.24);
+            ctx.lineTo(Math.cos(a) * r1, fx.radius * 0.32 + Math.sin(a) * r1 * 0.24);
             ctx.stroke();
           }
           ctx.restore();
           break;
         }
-        case "hex": {
+        case "bloom": {
+          // Memory petals blooming outward in a ring.
           ctx.save();
           ctx.translate(fx.x, fx.y);
-          ctx.rotate(fx.angle + fx.age * 0.8);
-          ctx.strokeStyle = `rgba(226, 240, 255, ${0.7 * fade})`;
-          ctx.lineWidth = 1.4;
-          for (let ring = 0; ring < 2; ring += 1) {
-            const rad = fx.radius * (1 + ring * 0.22);
+          const spread = fx.radius * (0.45 + p * 0.7);
+          for (let i = 0; i < 12; i += 1) {
+            const a = (i / 12) * TAU + fx.seed + p * 1.4;
+            const px = Math.cos(a) * spread;
+            const py = Math.sin(a) * spread * 0.72;
+            ctx.save();
+            ctx.translate(px, py);
+            ctx.rotate(a + Math.PI / 2);
+            ctx.fillStyle = `rgba(255, 179, 224, ${0.75 * fade})`;
             ctx.beginPath();
-            for (let i = 0; i <= 6; i += 1) {
-              const a = (i / 6) * TAU;
-              const px = Math.cos(a) * rad;
-              const py = Math.sin(a) * rad;
-              if (i === 0) ctx.moveTo(px, py);
-              else ctx.lineTo(px, py);
-            }
+            ctx.ellipse(0, 0, 6 * view.scale, 2.6 * view.scale, 0, 0, TAU);
+            ctx.fill();
+            ctx.fillStyle = `rgba(199, 155, 255, ${0.5 * fade})`;
+            ctx.beginPath();
+            ctx.ellipse(0, 0, 3 * view.scale, 1.3 * view.scale, 0, 0, TAU);
+            ctx.fill();
+            ctx.restore();
+          }
+          ctx.strokeStyle = `rgba(255, 196, 236, ${0.6 * (1 - p)})`;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, spread, spread * 0.72, 0, 0, TAU);
+          ctx.stroke();
+          ctx.restore();
+          break;
+        }
+        case "sea": {
+          // The flower sea: nested rings of petals expanding over the field.
+          ctx.save();
+          ctx.translate(fx.x, fx.y);
+          for (let ring = 0; ring < 3; ring += 1) {
+            const k = clamp(p - ring * 0.12, 0, 1);
+            if (k <= 0) continue;
+            const rad = fx.radius * k;
+            ctx.strokeStyle = `rgba(255, 196, 236, ${0.45 * (1 - k)})`;
+            ctx.lineWidth = 2.4 * (1 - k) + 0.5;
+            ctx.beginPath();
+            ctx.ellipse(0, 0, rad, rad * 0.62, 0, 0, TAU);
             ctx.stroke();
+            for (let i = 0; i < 14; i += 1) {
+              const a = (i / 14) * TAU + fx.seed + k * 2;
+              const px = Math.cos(a) * rad;
+              const py = Math.sin(a) * rad * 0.62;
+              ctx.fillStyle = `rgba(255, 179, 224, ${0.6 * (1 - k)})`;
+              ctx.beginPath();
+              ctx.ellipse(px, py, 5 * view.scale, 2.1 * view.scale, a, 0, TAU);
+              ctx.fill();
+            }
           }
           ctx.restore();
           break;
@@ -10669,6 +11700,9 @@
       S.impactFrame = Math.max(0, S.impactFrame - dt * 9);
     }
     updateSignatureFx(dt);
+    updateZones(dt);
+    updateUwb(dt);
+    updateMemoSprite(dt);
   }
 
   function updateFighterTrails(dt) {
@@ -11468,7 +12502,36 @@
     if (!projectiles.length) return;
     ctx.save();
     for (const shot of projectiles) {
+      // A malformed shot must never break the whole frame.
+      if (!Number.isFinite(shot.x) || !Number.isFinite(shot.y)) continue;
       const palette = shot.palette || CHARACTERS.frost.palette;
+      if (shot.type === "hound") {
+        // 赤原猎犬 — a projected arrow with a hot red core.
+        ctx.globalCompositeOperation = "lighter";
+        ctx.save();
+        ctx.translate(shot.x, shot.y);
+        ctx.rotate(shot.angle);
+        const len = shot.r * 5.4;
+        const grad = ctx.createLinearGradient(-len * 0.5, 0, len * 0.5, 0);
+        grad.addColorStop(0, "rgba(159, 216, 255, 0)");
+        grad.addColorStop(0.5, "rgba(159, 216, 255, 0.9)");
+        grad.addColorStop(1, "rgba(255, 255, 255, 0.96)");
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(len * 0.5, 0);
+        ctx.lineTo(-len * 0.1, -shot.r * 0.95);
+        ctx.lineTo(-len * 0.5, 0);
+        ctx.lineTo(-len * 0.1, shot.r * 0.95);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = "rgba(255, 138, 107, 0.65)";
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(0, 0, shot.r * 2.3, 0, TAU);
+        ctx.stroke();
+        ctx.restore();
+        continue;
+      }
       ctx.globalCompositeOperation = "lighter";
       const trailLength = shot.trail.length;
       for (let i = trailLength - 1; i >= 0; i -= 1) {
@@ -11941,7 +13004,7 @@
       ctx.restore();
     }
 
-    if (fighter.charId === "blaze") {
+    if (fighter.charId === "blaze" && !window.BallArenaRenderers?.blaze) {
       const charged = clamp(fighter.meter / 100, 0, 1);
       const aggression = fighter.action === "cast" || fighter.action === "attack" ? 0.22 : 0;
       const intensity = 0.32 + charged * 0.26 + aggression;
@@ -12047,6 +13110,36 @@
       }
     }
     ctx.restore();
+
+    // Per-character decoration modules (loaded before game.js).
+    const charRenderer = window.BallArenaRenderers?.[fighter.charId];
+    if (typeof charRenderer === "function") {
+      try {
+        charRenderer(ctx, fighter, t, {
+          x,
+          y,
+          r,
+          scale: view.scale,
+          palette,
+          pulse,
+          speedRatio: speed / Math.max(1, fighter.speed * 3),
+          hpPct: fighter.infiniteHp
+            ? 100
+            : clamp((fighter.hp / Math.max(1, fighter.maxHp)) * 100, 0, 100),
+          meterPct: clamp(
+            ((fighter.meter || 0) / Math.max(1, fighter.meterMax || 1)) * 100,
+            0,
+            100,
+          ),
+          action: fighter.action,
+          facing: fighter.facing,
+          velocityAngle,
+          rng: () => rng.next(),
+        });
+      } catch (error) {
+        // A broken decoration must never take the whole render down.
+      }
+    }
 
     // Body, slightly stretched along movement.
     ctx.save();
@@ -12614,6 +13707,8 @@
     const kickX = S.shakeDirStrength * S.shakeDirX;
     const kickY = S.shakeDirStrength * S.shakeDirY;
     ctx.translate(view.w / 2 + shakeX + kickX, view.h / 2 + shakeY + kickY);
+    const cineZoom = S.cine ? clamp(S.cine.zoom || 1, 0.55, 2.4) : 1;
+    if (Math.abs(cineZoom - 1) > 0.001) ctx.scale(cineZoom, cineZoom);
     ctx.translate(-camera.x, -camera.y);
 
     if (S.mode === "horde") {
@@ -12667,8 +13762,10 @@
       drawSlashes();
       drawBolts();
       drawSignatureFx(t);
+      drawZones(t);
       drawRings();
       drawParticles();
+      drawMemoSprite(t);
       drawFloaters();
       drawHollow(t);
       if (S.mode === "training") drawTrainingOverlay(t);
@@ -12677,6 +13774,7 @@
 
     if (S.acheron && S.acheron.active) drawAcheronCinematic(t);
     drawHollowOverlay(t);
+    drawUwbOverlay(t);
 
     if (S.impactLines > 0) {
       const power = Math.min(1, S.impactLines);
@@ -12735,6 +13833,10 @@
   function frame(now) {
     const rawDt = clamp((now - lastFrame) / 1000, 0, 0.1);
     lastFrame = now;
+
+    if (playerInput) playerInput.update();
+    if (S.cine) updateCine(rawDt);
+    if (S.showcase) updateShowcase(rawDt);
 
     if (!S.paused && !modalOpen) {
       if (S.saberCast) {
@@ -13314,6 +14416,19 @@
     if (UI.trainingExpandBtn) UI.trainingExpandBtn.addEventListener("click", toggleExpanded);
     if (UI.trainingMusicBtn) UI.trainingMusicBtn.addEventListener("click", toggleBgm);
     if (UI.trainingResetBtn) UI.trainingResetBtn.addEventListener("click", resetTrainingDummy);
+    if (UI.showcaseBtn) {
+      UI.showcaseBtn.addEventListener("click", () => {
+        const characterId = (red && red.charId) || S.codexId || "blaze";
+        enterShowcase(characterId);
+        if (UI.showcaseExitBtn) UI.showcaseExitBtn.hidden = false;
+      });
+    }
+    if (UI.showcaseExitBtn) {
+      UI.showcaseExitBtn.addEventListener("click", () => {
+        exitShowcase();
+        UI.showcaseExitBtn.hidden = true;
+      });
+    }
     if (UI.trainingCharacter) {
       UI.trainingCharacter.addEventListener("change", () => {
         changeTrainingCharacter(UI.trainingCharacter.value);
@@ -13574,12 +14689,19 @@
   function abilityForChant(event) {
     const words = (event.words || []).join("");
     if (event.tag === "领域咏唱") return "domain.open";
+    if (event.tag === "终结咏唱") return event.caster?.charId === "archer" ? "archer.ubw" : "cyrene.ultimate";
+    if (event.tag === "结界") return "cyrene.field";
+    if (event.tag === "投影") return "archer.hound";
     if (event.tag === "虚式") return "gojo.purple";
     if (words.includes("苍") && words.includes("赫")) return "gojo.fusion";
     if (words.includes("赫")) return "gojo.he";
     if (words.includes("解")) return "sukuna.dismantle";
     if (words.includes("竈") || words.includes("開")) return "sukuna.fire";
     if (words.includes("偏光") || words.includes("表里")) return "gojo.purple";
+    if (words.includes("剑制")) return "archer.ubw";
+    if (words.includes("猎犬")) return "archer.hound";
+    if (words.includes("乐土")) return "cyrene.field";
+    if (words.includes("誓约") || words.includes("诗的")) return "cyrene.ultimate";
     return null;
   }
 
@@ -13677,7 +14799,7 @@
     if (UI.trainingCharacter) {
       UI.trainingCharacter.innerHTML = TRAINING_ORDER.map((id) => {
         const character = getCharacter(id);
-        return `<option value="${id}">${escapeHtml(character.name)} · ${character.en}</option>`;
+        return `<option value="${character.id}">${escapeHtml(character.name)} · ${character.en}</option>`;
       }).join("");
     }
     if (UI.trainingFreeCast) UI.trainingFreeCast.checked = S.training.freeCast;
@@ -13688,6 +14810,7 @@
     syncLineupPresentation();
     renderCodexRoster();
     renderCodexDetail();
+    initInput();
     beginRound(1);
     initVfx();
     initSfx();

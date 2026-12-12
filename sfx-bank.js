@@ -17,6 +17,10 @@ window.BALL_ARENA_SFX_BANK = {
   voiceGojoHe: "./audio/voice/gojo-he.mp3",
   voiceGojoPurple: "./audio/voice/gojo-purple.mp3",
   voiceSukunaFuga: "./audio/voice/sukuna-fuga.mp3",
+  voiceArcherHound: "./audio/voice/archer-hound.mp3",
+  voiceArcherUbw: "./audio/voice/archer-ubw.mp3",
+  voiceCyreneField: "./audio/voice/cyrene-field.mp3",
+  voiceCyreneUltimate: "./audio/voice/cyrene-ultimate.mp3",
   gojoCang: "./audio/magic-beam.mp3",
   gojoHe: "./audio/impact-big.mp3",
   gojoPurple: "./audio/dark-sweep.mp3",
@@ -24,6 +28,12 @@ window.BALL_ARENA_SFX_BANK = {
   sukunaDismantle: "./audio/sword-whoosh.mp3",
   sukunaFire: "./audio/impact-big.mp3",
   sukunaSummon: "./audio/dark-sweep.mp3",
+  archerHound: "./audio/sword-whoosh.mp3",
+  archerUbw: "./audio/domain-riser.mp3",
+  archerRhoAias: "./audio/magic-transition.mp3",
+  cyreneField: "./audio/magic-transition.mp3",
+  cyreneUltimate: "./audio/domain-choir.mp3",
+  cyreneGuard: "./audio/magic-beam.mp3",
   chant: "./audio/domain-riser.mp3",
   saberCharge: "./audio/magic-transition.mp3"
 };

@@ -1281,9 +1281,22 @@
     S.screenFlashRgb = "156, 255, 112";
     S.shake = Math.max(S.shake, 14);
     bus.emit("ability:cast", { ability: "sukuna.chimera", caster: owner, target: chimera });
-    // Afterimages of the pounce.
+    // Afterimages of the pounce, aimed at the nearest enemy.
+    let foe = null;
+    let bestDist = Infinity;
+    for (const unit of enemyUnitsOf(owner.team)) {
+      if (!unit || unit.dead) continue;
+      const dist = Math.hypot(unit.x - chimera.x, unit.y - chimera.y);
+      if (dist < bestDist) {
+        bestDist = dist;
+        foe = unit;
+      }
+    }
+    const pounceAngle = foe
+      ? Math.atan2(foe.y - chimera.y, foe.x - chimera.x)
+      : owner.facing || 0;
     for (let i = 0; i < 4; i += 1) {
-      spawnSignatureFx("chimera", chimera.x, chimera.y, Math.atan2(target.y - chimera.y, target.x - chimera.x), {
+      spawnSignatureFx("chimera", chimera.x, chimera.y, pounceAngle, {
         radius: chimera.r * 1.1,
       });
     }
@@ -13831,6 +13844,35 @@
   let simAccumulator = 0;
 
   function frame(now) {
+    // A single bad frame must never kill the render loop — otherwise the whole
+    // match freezes with no way back. Update and render are guarded separately
+    // so a simulation error still leaves a live, drawing page.
+    try {
+      updateFrame(now);
+    } catch (error) {
+      reportFrameError(error);
+    }
+    try {
+      renderFrame(now);
+    } catch (error) {
+      reportFrameError(error);
+    }
+    requestAnimationFrame(frame);
+  }
+
+  let lastFrameError = "";
+  function reportFrameError(error) {
+    const message = String((error && error.stack) || error || "unknown error");
+    if (message === lastFrameError) return;
+    lastFrameError = message;
+    try {
+      console.error("[ball-arena] frame error:", message);
+    } catch (_) {
+      /* logging must never throw */
+    }
+  }
+
+  function updateFrame(now) {
     const rawDt = clamp((now - lastFrame) / 1000, 0, 0.1);
     lastFrame = now;
 
@@ -13876,7 +13918,9 @@
         }
       }
     }
+  }
 
+  function renderFrame(now) {
     if (vfx) vfx.setPaused(S.paused || modalOpen || (S.hitStop > 0 && !S.saberCast));
     render(S.time);
     if (vfx && vfx.enabled) {
@@ -13902,7 +13946,6 @@
         shake: S.shake || 0,
       });
     }
-    requestAnimationFrame(frame);
   }
 
   function openRulesModal() {

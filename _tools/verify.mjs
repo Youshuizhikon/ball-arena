@@ -56,6 +56,7 @@ function parseArgs(argv) {
     port: null,
     edge: DEFAULT_EDGE,
     timeoutMs: 20000,
+    forceFrames: false,
     help: false,
   };
   const takeValue = (index, name) => {
@@ -84,6 +85,8 @@ function parseArgs(argv) {
     } else if (arg === "--edge") {
       options.edge = takeValue(index, arg);
       index++;
+    } else if (arg === "--force-frames") {
+      options.forceFrames = true;
     } else if (arg === "--timeout") {
       options.timeoutMs = Number(takeValue(index, arg));
       index++;
@@ -114,6 +117,8 @@ function printUsage() {
   --port <port>    首选远程调试端口，默认依次尝试 ${PORT_CANDIDATES.join(" / ")}
   --edge <path>    Edge 可执行文件路径，默认 ${DEFAULT_EDGE}
   --timeout <ms>   单个模式等待就绪的超时，默认 20000
+  --force-frames   在等待就绪期间每 4s 截一张 16×16 小图强制驱动一帧
+                   （仅在确认环境冻结了 rAF、页面完全不推进时才需要；默认关闭）
   -h, --help       显示本帮助
 
 退出码：0 = 所有检查通过；1 = 有检查失败或发生致命错误。`);
@@ -456,7 +461,17 @@ const METRICS_EXPR = `(() => {
 const BATTLE_SAMPLE_EXPR = `(() => {
   const el = document.querySelector("#statusText");
   const text = el ? (el.textContent || "").trim() : null;
-  return { text: text, ready: !!text && /交战|领域|决胜|获胜|回合结束/.test(text) };
+  const callout = document.querySelector("#calloutTitle");
+  const timer = document.querySelector("#timer");
+  const calloutText = callout ? (callout.textContent || "").trim() : "";
+  const timerText = timer ? (timer.textContent || "").trim() : "";
+  return {
+    text: text,
+    callout: calloutText,
+    timer: timerText,
+    progress: calloutText + "|" + timerText,
+    ready: !!text && /交战|领域|决胜|获胜|回合结束/.test(text),
+  };
 })()`;
 
 // PvE「已就绪」= 已经切进 PvE 模式、控制台已展开、面板已被 updatePvePanel 填过（形如「宿傩 · 准备」）。
@@ -523,17 +538,19 @@ const CODEX_SAMPLE_EXPR = `(() => {
 // 等待工具
 // ---------------------------------------------------------------------------
 
-/** 每 4s 用一次极小的截图强制驱动一帧，缓解无头环境 rAF 节流。
- *  - 前 6 秒不 tick：正常环境 rAF 本来就在跑，过早截图只会和渲染抢资源；
- *  - clip 只有 16×16，编码开销可以忽略；
- *  - 不 await，避免慢截图阻塞状态轮询。 */
-function frameTicker(ctx, everyMs = 4000, startAfterMs = 6000) {
+/**
+ * 可选：用截图“强制驱动一帧”。
+ * 新版 Chromium headless 本身就会正常跑 rAF，实测全屏/裁剪截图反而会抢占渲染资源、
+ * 让游戏推进更慢，所以默认关闭；只有确认环境真的冻结 rAF 时才用 --force-frames 打开。
+ */
+function frameTicker(ctx, everyMs = 4000) {
+  if (!ctx.forceFrames) return null;
   const createdAt = Date.now();
   let lastTick = 0;
   let ticking = false;
   return async () => {
     if (ticking) return;
-    if (Date.now() - createdAt < startAfterMs) return;
+    if (Date.now() - createdAt < 6000) return;
     if (Date.now() - lastTick < everyMs) return;
     lastTick = Date.now();
     ticking = true;
@@ -597,30 +614,52 @@ async function evaluateWithRetry(cdp, expression, { attempts = 2, timeoutMs = 25
 /**
  * 轮询一个返回 { ready: boolean, ...观测字段 } 的表达式。
  * 返回最后一次观测结果，便于在超时报告里写清楚“卡在哪”。
+ * 同时记录首次观测与“progress 字段是否发生过变化”——用来区分「环境太慢」与「真的冻结」。
  */
 async function waitForSample(ctx, expression, { timeoutMs, intervalMs = 200 } = {}) {
   const started = Date.now();
   const onPoll = frameTicker(ctx);
+  let firstSample = null;
   let lastSample = null;
   let lastError = null;
+  let sawProgress = false;
   while (Date.now() - started < timeoutMs) {
     try {
       const sample = await evaluate(ctx.cdp, expression, { timeoutMs: 10000 });
-      lastSample = sample;
-      if (sample && sample.ready) {
-        return { ok: true, sample, elapsedMs: Date.now() - started };
+      if (sample) {
+        if (firstSample == null) firstSample = sample;
+        if (
+          sample.progress != null &&
+          firstSample?.progress != null &&
+          sample.progress !== firstSample.progress
+        ) {
+          sawProgress = true;
+        }
+        lastSample = sample;
+        if (sample.ready) {
+          return { ok: true, sample, firstSample, sawProgress, elapsedMs: Date.now() - started };
+        }
       }
     } catch (error) {
       lastError = error;
     }
-    try {
-      await onPoll();
-    } catch {
-      // 忽略。
+    if (onPoll) {
+      try {
+        await onPoll();
+      } catch {
+        // 忽略。
+      }
     }
     await delay(intervalMs);
   }
-  return { ok: false, sample: lastSample, error: lastError, elapsedMs: Date.now() - started };
+  return {
+    ok: false,
+    sample: lastSample,
+    firstSample,
+    sawProgress,
+    error: lastError,
+    elapsedMs: Date.now() - started,
+  };
 }
 
 function readyResult(wait, expectation, describeSample) {
@@ -655,15 +694,40 @@ async function freshNavigate(ctx) {
 
 async function runBattle(ctx) {
   await freshNavigate(ctx);
-  const wait = await waitForSample(ctx, BATTLE_SAMPLE_EXPR, { timeoutMs: ctx.timeoutMs });
-  return readyResult(
+  let wait = await waitForSample(ctx, BATTLE_SAMPLE_EXPR, { timeoutMs: ctx.timeoutMs });
+  const warnings = [];
+  // 软件渲染（SwiftShader）下 3 秒倒计时可能要 20~40s 真实时间。
+  // 如果第一次等待在 20s（ctx.timeoutMs）超时，但倒计时/计时器明显在变化，
+  // 说明游戏在推进、只是环境慢：再给一次同样长的机会，并记 warning。
+  if (!wait.ok && wait.sawProgress) {
+    const firstElapsed = (wait.elapsedMs / 1000).toFixed(1);
+    const second = await waitForSample(ctx, BATTLE_SAMPLE_EXPR, { timeoutMs: ctx.timeoutMs });
+    if (second.ok) {
+      warnings.push({
+        check: "slow-environment",
+        message: `首次等待 ${firstElapsed}s 超时，但页面在推进（#calloutTitle/#timer 有变化），延长一次后在 ${(second.elapsedMs / 1000).toFixed(1)}s 内就绪`,
+      });
+      wait = { ...second, sample: second.sample };
+      const result = readyResult(
+        wait,
+        "战斗状态文字出现推进标志（交战 / 领域 / 决胜 / 获胜 / 回合结束）",
+        (sample) => (sample ? `#statusText=「${sample.text ?? "null"}」` : "没有读到 #statusText"),
+      );
+      result.warnings = warnings;
+      return result;
+    }
+    wait = second;
+  }
+  const result = readyResult(
     wait,
     "战斗状态文字出现推进标志（交战 / 领域 / 决胜 / 获胜 / 回合结束）",
     (sample) =>
       sample
-        ? `#statusText=${sample.text == null ? "null" : `「${sample.text}」`}`
+        ? `#statusText=${sample.text == null ? "null" : `「${sample.text}」`}（#calloutTitle=「${sample.callout ?? ""}」，#timer=「${sample.timer ?? ""}」，是否观测到推进=${wait.sawProgress}）`
         : "没有读到 #statusText",
   );
+  if (warnings.length > 0) result.warnings = warnings;
+  return result;
 }
 
 async function runPve(ctx) {
@@ -1205,6 +1269,7 @@ async function main() {
           viewportName,
           mode,
           timeoutMs: options.timeoutMs,
+          forceFrames: options.forceFrames,
         };
         const result = await runMode(ctx);
         results.push(result);
@@ -1240,6 +1305,7 @@ async function main() {
       out: outDir,
       only: viewportNames,
       readinessTimeoutMs: options.timeoutMs,
+      forceFrames: options.forceFrames,
     },
     summary: {
       total: results.length,

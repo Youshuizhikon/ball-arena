@@ -2669,6 +2669,10 @@
     fighter.stunTimer = Math.max(0, fighter.stunTimer - dt);
     fighter.voidMark = Math.max(0, (fighter.voidMark || 0) - dt);
 
+    // How long the ultimate has been sitting ready (drives the AI's patience).
+    if (fighter.meterReady) fighter.fullMeterTime = (fighter.fullMeterTime || 0) + dt;
+    else fighter.fullMeterTime = 0;
+
     // Squash & stretch: a hit compresses the orb, then it springs back.
     if (fighter.squash) {
       fighter.squash = Math.max(0, fighter.squash - dt * 4.2);
@@ -2760,8 +2764,14 @@
       const target = fighter === red ? blue : red;
       if (canCast && fighter.ultDelay <= 0) {
         if (S.phase === "battle" && target && !target.dead && !fighter.dead) {
-          const useDomain = !!fighter.char.domain && (fighter.domainCd || 0) <= 0;
-          castUltimate(fighter, target, useDomain ? "domain" : "ultimate");
+          // P0: hold the ultimate until it is worth spending instead of
+          // dumping it the instant the meter fills.
+          if (aiShouldSpendUltimate(fighter, target)) {
+            const useDomain = !!fighter.char.domain && (fighter.domainCd || 0) <= 0;
+            castUltimate(fighter, target, useDomain ? "domain" : "ultimate");
+          } else {
+            fighter.ultDelay = 0.3;
+          }
         } else {
           fighter.meter = 0;
           fighter.meterReady = false;
@@ -2769,6 +2779,205 @@
         }
       }
     }
+  }
+
+  /* ------------------------------------------------------------------
+     AI decision layer
+     P0 — utility scoring instead of a random intent roll
+     P1 — projectile interception and threat dodging
+     P2 — per-character resource budget
+     ------------------------------------------------------------------ */
+
+  // How each character wants to spend its meter.
+  //   tacticFloor — never dip below this fraction of the ultimate threshold
+  //                 unless the tactical can finish the target
+  //   ultFloor    — meter fraction before the ultimate is worth holding for
+  //   dodgeChance — how reliably the AI reacts to incoming fire
+  const AI_RESOURCE_PLANS = {
+    blaze: { tacticFloor: 0.55, ultFloor: 0.82, dodgeChance: 0.4 },
+    frost: { tacticFloor: 0.5, ultFloor: 0.85, dodgeChance: 0.5 },
+    archer: { tacticFloor: 0.4, ultFloor: 0.95, dodgeChance: 0.7 },
+    volt: { tacticFloor: 0.3, ultFloor: 0.9, dodgeChance: 0.55 },
+    umbra: { tacticFloor: 0.45, ultFloor: 0.9, dodgeChance: 0.5 },
+    cyrene: { tacticFloor: 0.35, ultFloor: 1, dodgeChance: 0.6 },
+  };
+
+  function aiResourcePlan(me) {
+    const char = me.char;
+    const meterMax = me.meterMax || 100;
+    const ult = char.ultimate;
+    const ultThreshold = ult?.threshold || meterMax;
+    const plan = AI_RESOURCE_PLANS[char.id] || {};
+    return {
+      ultThreshold,
+      tacticFloor: Math.round(ultThreshold * (plan.tacticFloor ?? 0.5)),
+      ultFloor: Math.round(ultThreshold * (plan.ultFloor ?? 0.9)),
+      dodgeChance: plan.dodgeChance ?? 0.5,
+      // A domain is the biggest single payoff, so protect the meter for it.
+      reserveForDomain:
+        !!char.domain && (me.domainCd || 0) <= 0 && !teamHasDomain(me.team),
+    };
+  }
+
+  // Where the target will be by the time a shot fired now reaches it.
+  function predictIntercept(from, target, shotSpeed, maxLead = 1.1) {
+    const speed = Math.max(1, shotSpeed);
+    let tx = target.x;
+    let ty = target.y;
+    for (let i = 0; i < 2; i += 1) {
+      const flight = Math.min(maxLead, Math.hypot(tx - from.x, ty - from.y) / speed);
+      tx = target.x + (target.vx || 0) * flight;
+      ty = target.y + (target.vy || 0) * flight;
+    }
+    return { x: tx, y: ty };
+  }
+
+  // Time of closest approach against every hostile projectile in flight.
+  function detectIncomingThreat(me, horizon = 0.55) {
+    if (!projectiles.length) return null;
+    let worst = null;
+    for (const shot of projectiles) {
+      if (!shot) continue;
+      const ownerTeam = shot.owner?.team;
+      if (shot.owner === me) continue;
+      if (ownerTeam && ownerTeam === me.team) continue;
+      const relX = me.x - shot.x;
+      const relY = me.y - shot.y;
+      // A shot already past us cannot hurt us.
+      if (relX * (shot.vx || 0) + relY * (shot.vy || 0) > 0) continue;
+      const relVX = (shot.vx || 0) - (me.vx || 0);
+      const relVY = (shot.vy || 0) - (me.vy || 0);
+      const speedSq = relVX * relVX + relVY * relVY;
+      if (speedSq < 400) continue;
+      const time = -(relX * relVX + relY * relVY) / speedSq;
+      if (time <= 0 || time > horizon) continue;
+      const missX = relX + relVX * time;
+      const missY = relY + relVY * time;
+      const miss = Math.hypot(missX, missY);
+      const reach = me.r + (shot.r || 8) + 12 * view.scale;
+      if (miss > reach) continue;
+      if (!worst || miss < worst.miss) {
+        worst = { shot, time, miss, relVX, relVY };
+      }
+    }
+    return worst;
+  }
+
+  // P1: sidestep or dash when something is about to land.
+  function aiTryDefend(me, threat, plan, dt = 0.016) {
+    if (!threat) return false;
+    const speed = Math.hypot(threat.relVX, threat.relVY) || 1;
+    // Perpendicular to the shot's relative velocity.
+    const px = -threat.relVY / speed;
+    const py = threat.relVX / speed;
+    // Step to the side of the firing line that is closer to us already.
+    const side =
+      px * (me.x - threat.shot.x) + py * (me.y - threat.shot.y) >= 0 ? 1 : -1;
+    if ((me.dodgeCd || 0) <= 0 && rng.next() < plan.dodgeChance) {
+      if (castDodge(me, px * side, py * side)) return true;
+    }
+    // No dodge available: at least slide off the line.
+    moveFighter(me, px * side, py * side, dt, 1.15, 9);
+    return true;
+  }
+
+  // P2: is there enough meter left after this tactical to still reach the plan?
+  function aiCanSpendTactical(me, plan, target) {
+    const tactical = me.char.tactical;
+    if (!tactical) return false;
+    const cost = tactical.cost || 0;
+    if (cost <= 0) return true;
+    const meter = me.meter || 0;
+    if (meter < cost) return false;
+    if (savingForDomain(me)) return false;
+    const foeHp = target.hp / Math.max(1, target.maxHp);
+    // A kill is always worth the meter.
+    if (foeHp < 0.22) return true;
+    return meter - cost >= plan.tacticFloor;
+  }
+
+  // P0: score every option and take the best one.
+  function chooseAIIntent(me, target, dist, ctx) {
+    const char = me.char;
+    const stats = me.tune || char.stats;
+    const scale = view.scale;
+    const hpPct = me.hp / Math.max(1, me.maxHp);
+    const foeHpPct = target.hp / Math.max(1, target.maxHp);
+    const meter = me.meter || 0;
+    const meterMax = me.meterMax || 100;
+    const isMelee = char.style === "melee";
+    const reach = me.r + target.r + (stats.reach || 26) * scale;
+    const scores = {};
+
+    // Domain — the biggest swing; best when the opponent is already bleeding.
+    if (
+      char.domain &&
+      me.meterReady &&
+      (me.domainCd || 0) <= 0 &&
+      !teamHasDomain(me.team)
+    ) {
+      scores.domain = 72 + (1 - foeHpPct) * 60 + (1 - hpPct) * 25;
+    }
+
+    // Ultimate — the finishing blow when no domain is waiting.
+    const ult = char.ultimate;
+    if (ult) {
+      const threshold = ult.threshold || meterMax;
+      const ready = me.meterReady || meter >= threshold;
+      const rangeOk = !isMelee || dist < 460 * scale;
+      if (ready && rangeOk) {
+        let score = 56 + (1 - foeHpPct) * 46;
+        // Keep the meter for the domain if one is still available.
+        if (ctx.plan.reserveForDomain) score -= 58;
+        if (ctx.threat) score -= 18;
+        if (score > 0) scores.ultimate = score;
+      }
+    }
+
+    // Tactical — reliable value, but must respect the resource budget.
+    if (
+      char.tactical &&
+      (me.tacticCd || 0) <= 0 &&
+      aiCanSpendTactical(me, ctx.plan, target)
+    ) {
+      const rangeOk = isMelee
+        ? dist < 520 * scale
+        : dist > 70 * scale && dist < 580 * scale;
+      if (rangeOk) scores.tactical = 40 + (1 - foeHpPct) * 22;
+    }
+
+    // Basic — always available, slightly better when we are not under fire.
+    if (me.cooldown <= 0) {
+      const inRange = isMelee ? dist <= reach * 1.06 : dist < 560 * scale;
+      if (inRange) scores.basic = 34 + (ctx.threat ? -12 : 8);
+    }
+
+    // Reposition — reset spacing or escape.
+    scores.reposition = ctx.threat ? 52 : hpPct < 0.35 ? 32 : 14;
+
+    // Weighted jitter so the AI does not look like a metronome.
+    let best = "basic";
+    let bestScore = -Infinity;
+    for (const intent of Object.keys(scores)) {
+      const jittered = scores[intent] * rand(0.93, 1.07);
+      if (jittered > bestScore) {
+        bestScore = jittered;
+        best = intent;
+      }
+    }
+    return best;
+  }
+
+  // P0: don't dump the ultimate the instant the meter fills.
+  function aiShouldSpendUltimate(fighter, target) {
+    if (!target || target.dead) return true;
+    const foeHp = target.hp / Math.max(1, target.maxHp);
+    const myHp = fighter.hp / Math.max(1, fighter.maxHp);
+    // Finisher, or losing badly enough that the swing is worth it.
+    if (foeHp < 0.6) return true;
+    if (myHp < 0.4) return true;
+    // Do not hoard forever, but give the domain its window first.
+    return (fighter.fullMeterTime || 0) > 5;
   }
 
   function updateFighterAI(me, target, dt) {
@@ -2812,13 +3021,6 @@
       return;
     }
 
-    me.aiIntentTimer -= dt;
-    if (me.aiIntentTimer <= 0) {
-      me.aiIntentTimer = rand(0.8, 1.7);
-      const intentRoll = rng.next();
-      me.aiIntent = intentRoll < 0.6 ? "skill" : intentRoll < 0.88 ? "basic" : "reposition";
-    }
-
     const dx = target.x - me.x;
     const dy = target.y - me.y;
     const dist = Math.hypot(dx, dy) || 0.001;
@@ -2827,10 +3029,28 @@
     me.facing = Math.atan2(dy, dx);
     const stats = me.tune || me.char.stats;
     const isMelee = me.char.style === "melee";
+
+    // P1: read incoming fire before choosing anything. Only react while idle so
+    // the windup / recover timers are never starved.
+    me.aiReactCd = Math.max(0, (me.aiReactCd || 0) - dt);
+    const threat = detectIncomingThreat(me, 0.5);
+    const plan = aiResourcePlan(me);
+    if (threat && me.aiReactCd <= 0 && me.action === "idle") {
+      me.aiReactCd = 0.24;
+      aiTryDefend(me, threat, plan, dt);
+      return;
+    }
+
+    me.aiIntentTimer -= dt;
+    if (me.aiIntentTimer <= 0) {
+      me.aiIntentTimer = rand(0.5, 1.1);
+      me.aiIntent = chooseAIIntent(me, target, dist, { threat, plan });
+    }
+
     const hybridMelee = me.charId === "frost" || me.charId === "blaze";
     const wantsRanged =
       hybridMelee &&
-      me.aiIntent === "skill" &&
+      (me.aiIntent === "skill" || me.aiIntent === "basic") &&
       me.meter >= (me.rangedThreshold || 18) &&
       !me.meterReady &&
       !savingForDomain(me);
@@ -2867,7 +3087,14 @@
     if (me.action === "windup") {
       me.actionTimer -= dt;
       if (meleeBasic) {
-        me.attackAngle = Math.atan2(dy, dx);
+        // P1: aim where the target will be at the end of the windup.
+        const lead = predictIntercept(
+          me,
+          target,
+          1000 * view.scale,
+          Math.max(0.06, me.actionMax || 0.2),
+        );
+        me.attackAngle = Math.atan2(lead.y - me.y, lead.x - me.x);
         const lungeSpeed = 0.78 + Math.max(0, me.actionTimer) * 1.1;
         moveFighter(me, nx, ny, dt, lungeSpeed, 9.5);
         me.echoTimer -= dt;
@@ -2925,6 +3152,16 @@
     }
 
     const attackRange = isMelee || me.charId === "frost" ? me.r + target.r + (stats.reach || 26) * view.scale : 0;
+
+    // P0: execute the highest-scoring intent. Falling through is intentional —
+    // if a cast is blocked the AI keeps fighting instead of freezing.
+    if (me.aiIntent === "domain" || me.aiIntent === "ultimate") {
+      castUltimate(me, target, me.aiIntent === "domain" ? "domain" : "ultimate");
+      if (me.cast || S.incantation) return;
+    } else if (me.aiIntent === "tactical") {
+      if (tryTactical(me, target, dist, attackRange)) return;
+    }
+
     if (
       me.aiIntent === "skill" &&
       me.charId === "frost" &&
@@ -2946,14 +3183,10 @@
     }
 
     if (me.aiIntent === "skill") {
-      const signatureFirst = rng.next() < 0.35;
-      if (signatureFirst) {
-        if (trySignature(me, target, dist)) return;
-        if (tryTactical(me, target, dist, attackRange)) return;
-      } else {
-        if (tryTactical(me, target, dist, attackRange)) return;
-        if (trySignature(me, target, dist)) return;
-      }
+      // Signature first when the plan still has room for it, otherwise spend
+      // the cheaper tactical so the meter floor is respected.
+      if (trySignature(me, target, dist)) return;
+      if (tryTactical(me, target, dist, attackRange)) return;
     }
     if (me.charId === "frost" && !wantsRanged && tryGojoMelee(me, target, dist)) return;
 
@@ -2978,7 +3211,12 @@
         }
         return;
       }
-      moveMeleeToward(me, target, nx, ny, dt);
+      // P1: chase the intercept point so a retreating target cannot simply walk away.
+      const lead = predictIntercept(me, target, Math.max(140, me.speed), 0.5);
+      const leadDx = lead.x - me.x;
+      const leadDy = lead.y - me.y;
+      const leadDist = Math.hypot(leadDx, leadDy) || 1;
+      moveMeleeToward(me, target, leadDx / leadDist, leadDy / leadDist, dt);
       return;
     }
 
@@ -4288,6 +4526,7 @@
     addEchoAt((startX + fighter.x) / 2, (startY + fighter.y) / 2, fighter.r * 0.85, fighter);
     spawnBurst(startX, startY, fighter.palette, 14, 190);
     spawnRing(fighter.x, fighter.y, fighter.r * 0.4, fighter.r * 2.8, 0.28, fighter.palette.rgb, 1.6);
+    bus.emit("ability:cast", { ability: "dodge", caster: fighter, angle: Math.atan2(dy, dx) });
     return true;
   }
 

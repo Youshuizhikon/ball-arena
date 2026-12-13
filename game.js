@@ -798,7 +798,6 @@
   let red = null;
   let blue = null;
   let weatherFx = null;
-  let arenaWorld = null;
 
   let redAllies = [];
   let blueAllies = [];
@@ -3036,24 +3035,6 @@
     return best || enemies[0];
   }
 
-  /* Step out of lava / void instead of standing in it. */
-  function aiHazardPush(fighter) {
-    if (!arenaWorld || !arenaWorld.hazards || !arenaWorld.hazards.length) return null;
-    let worst = null;
-    for (const hazard of arenaWorld.hazards) {
-      if (!hazard || hazard.dead) continue;
-      const dist = Math.hypot(fighter.x - hazard.x, fighter.y - hazard.y);
-      if (dist < hazard.r + 26 * view.scale) {
-        if (!worst || dist < worst.dist) worst = { hazard, dist };
-      }
-    }
-    if (!worst) return null;
-    const dx = fighter.x - worst.hazard.x;
-    const dy = fighter.y - worst.hazard.y;
-    const len = Math.hypot(dx, dy) || 1;
-    return { x: dx / len, y: dy / len };
-  }
-
   function teamLastUltimate(team) {    const map = S.lastUltimateByTeam || (S.lastUltimateByTeam = { red: -99, blue: -99 });
     return map[team] ?? -99;
   }
@@ -3065,13 +3046,6 @@
 
   function updateFighterAI(me, target, dt) {
     if (!me || !target || me.dead || target.dead || S.phase !== "battle") return;
-
-    // Get out of a hazard before anything else.
-    const hazardPush = aiHazardPush(me);
-    if (hazardPush && me.action !== "attack") {
-      moveFighter(me, hazardPush.x, hazardPush.y, dt, 1.15, 9.5);
-      return;
-    }
 
     if (isVoidLocked(me)) {
       const damping = Math.exp(-6 * dt);
@@ -3411,14 +3385,6 @@
     if (me.cast) return;
     me.cooldown = Math.max(0, (me.cooldown || 0) - dt);
     me.strafeTimer = (me.strafeTimer || 0) - dt;
-    // Allies also refuse to stand in lava.
-    if (!me.stunTimer || me.stunTimer <= 0) {
-      const hazardPush = aiHazardPush(me);
-      if (hazardPush) {
-        moveFighter(me, hazardPush.x, hazardPush.y, dt, 1.12, 9);
-        return;
-      }
-    }
     if (me.strafeTimer <= 0) {
       me.strafe = (me.strafe || 1) * -1;
       me.strafeTimer = rand(1.1, 2.2);
@@ -7874,28 +7840,6 @@
         }
         shot.x += shot.vx * dt;
         shot.y += shot.vy * dt;
-
-        // Arena terrain: reflective walls bounce the shot, covers absorb it.
-        if (arenaWorld && alive) {
-          try {
-            if (arenaWorld.reflect(shot)) {
-              shot.angle = Math.atan2(shot.vy, shot.vx);
-              if (shot.reflectCount === undefined) shot.reflectCount = 0;
-              shot.reflectCount += 1;
-              if (shot.reflectCount > 4) {
-                shot.life = 0;
-                alive = false;
-              }
-            }
-            if (alive && arenaWorld.hitPanel(shot.x, shot.y, shot.r || 8)) {
-              spawnBurst(shot.x, shot.y, { light: "#ffffff", hot: "#9fe8ff", color: "#5fc8ff", rgb: "159, 232, 255" }, 8, 160);
-              shot.life = 0;
-              alive = false;
-            }
-          } catch (error) {
-            arenaWorld = null;
-          }
-        }
       }
 
       if (alive && shot.pierce && !shot.fusionPart) {
@@ -13165,26 +13109,9 @@
     updateResidues(dt);
     updateUltimateClash(dt);
 
-    // Optional modules: weather is cosmetic, the arena is gameplay.
-    if (arenaWorld) {
-      try { arenaWorld.update(dt, S.time); } catch (error) { arenaWorld = null; }
-    }
+    // Weather is purely cosmetic, and a failure here must never stop the sim.
     if (weatherFx) {
       try { weatherFx.update(dt); } catch (error) { weatherFx = null; }
-    }
-    if (arenaWorld && S.phase === "battle") {
-      for (const unit of allFighters()) {
-        if (!unit || unit.dead) continue;
-        let hazard = null;
-        try { hazard = arenaWorld.hazardAt(unit.x, unit.y); } catch (error) { hazard = null; }
-        if (!hazard) { unit.hazardAccum = 0; continue; }
-        unit.hazardAccum = (unit.hazardAccum || 0) + hazard.dps * dt;
-        if (hazard.slow) unit.slowTimer = Math.max(unit.slowTimer || 0, 0.25);
-        if (unit.hazardAccum >= 4) {
-          unit.hazardAccum = 0;
-          damageFighter(unit, 4, 0, "chain", null, { light: true });
-        }
-      }
     }
     updateMemoSprite(dt);
     updateStarArrows(dt);
@@ -15401,7 +15328,6 @@
       drawBolts();
       drawRings();
       drawParticles();
-      if (arenaWorld) arenaWorld.drawFront(ctx, t);
       drawFloaters();
     } else {
       drawMirrors(t);
@@ -15414,7 +15340,6 @@
       for (const unit of summons) {
         if (unit && !unit.dead) drawShadow(unit);
       }
-      if (arenaWorld) arenaWorld.drawBack(ctx, t);
       drawResidues(t);
       drawEchoes();
       if (red) drawTrail(red);
@@ -15457,7 +15382,6 @@
       drawUltimateClash(t);
       drawRings();
       drawParticles();
-      if (arenaWorld) arenaWorld.drawFront(ctx, t);
       drawMemoSprite(t);
       drawStarArrows();
       drawFloaters();
@@ -15629,12 +15553,6 @@
         weatherFx.setKind("clear");
       }
     } catch (error) { weatherFx = null; }
-    try {
-      if (!arenaWorld && window.BallArenaArena) {
-        arenaWorld = new window.BallArenaArena({ seed: 7 });
-        arenaWorld.build({ w: view.w, h: view.h });
-      }
-    } catch (error) { arenaWorld = null; }
   }
 
   function setRoundWeather(roundIndex) {

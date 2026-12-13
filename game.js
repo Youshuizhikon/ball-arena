@@ -797,6 +797,8 @@
 
   let red = null;
   let blue = null;
+  let hudRefreshTimer = 0;
+
   let weatherFx = null;
 
   let redAllies = [];
@@ -8613,14 +8615,44 @@
     shell.classList.toggle("is-hurt", hurt);
   }
 
+  /* In team fights the top card follows the surviving fighter of that team, so
+     it never sits at 0 / 255 while the round carries on. */
+  function displayedFighter(team) {
+    const primary = team === "red" ? red : blue;
+    if (primary && !primary.dead) return primary;
+    const allies = team === "red" ? redAllies : blueAllies;
+    for (const ally of allies) {
+      if (ally && !ally.dead) return ally;
+    }
+    return primary;
+  }
+
   function updateFighterHud(fighter, force = false) {
-    if (!fighter || fighter.isSummon || fighter.isAlly) return;
+    if (!fighter || fighter.isSummon) return;
+    if (fighter.isAlly) {
+      // Ally damage/death must still refresh their team's card.
+      const primary = fighter.team === "red" ? red : blue;
+      if (primary && primary !== fighter) updateFighterHud(primary, force);
+      return;
+    }
     const isRed = fighter.team === "red";
     const fill = isRed ? UI.redHpFill : UI.blueHpFill;
     const text = isRed ? UI.redHpText : UI.blueHpText;
-    const pct = fighter.infiniteHp ? 100 : clamp((fighter.hp / fighter.maxHp) * 100, 0, 100);
+    const nameEl = isRed ? UI.redName : UI.blueName;
+    const ghost = isRed ? UI.redHpGhost : UI.blueHpGhost;
+    const shown = displayedFighter(fighter.team) || fighter;
+    const maxHp = shown.maxHp || 1;
+    const pct = shown.infiniteHp ? 100 : clamp((shown.hp / maxHp) * 100, 0, 100);
     fill.style.width = `${pct}%`;
-    text.textContent = fighter.infiniteHp ? "∞ / ∞" : `${Math.ceil(fighter.hp)} / ${fighter.maxHp}`;
+    text.textContent = shown.infiniteHp ? "∞ / ∞" : `${Math.ceil(shown.hp)} / ${maxHp}`;
+    if (nameEl) {
+      nameEl.textContent = shown.char ? shown.char.name : fighter.char.name;
+      nameEl.classList.toggle("is-relay", shown !== fighter);
+    }
+    if (ghost) {
+      const ghostPct = clamp(((shown.hpGhost ?? shown.hp) / maxHp) * 100, 0, 100);
+      ghost.style.width = `${ghostPct}%`;
+    }
     updateMeterHud(fighter);
     updateEnergyHud(fighter);
     updateShieldHud(fighter);
@@ -15548,6 +15580,14 @@
       S.impactFrameHold -= 1;
     } else if (S.impactFrame > 0) {
       S.impactFrame = Math.max(0, S.impactFrame - Math.min(0.45, rawDt * 16));
+    }
+
+    // Team cards hand over to a surviving fighter as soon as one falls.
+    hudRefreshTimer -= rawDt;
+    if (hudRefreshTimer <= 0) {
+      hudRefreshTimer = 0.1;
+      if (red) updateFighterHud(red);
+      if (blue) updateFighterHud(blue);
     }
 
     if (!S.paused && !modalOpen) {

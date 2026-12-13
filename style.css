@@ -6198,3 +6198,16 @@ body.is-training .auto-badge .live-dot {
     display: none;
   }
 }
+
+/* Team card relay: the card follows a surviving teammate once the lead falls. */
+.fighter-name-row h2.is-relay {
+  color: #9fd8ff;
+}
+.fighter-name-row h2.is-relay::after {
+  content: " · 接力";
+  font-size: 0.6em;
+  letter-spacing: 0.05em;
+  color: #7ea6c8;
+  vertical-align: 0.12em;
+}
+

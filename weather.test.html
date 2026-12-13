@@ -1,0 +1,687 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>天气与时段测试 · BALL ARENA</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #05070e;
+    overflow: hidden;
+  }
+  canvas {
+    display: block;
+    width: 1200px;
+    height: 700px;
+  }
+  /* 供 --dump-dom 验收自检结果，视觉上不占位 */
+  #status {
+    position: absolute;
+    left: -9999px;
+    top: 0;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  /* 页面底部的 modifiers() JSON（截图画布底部已同步绘制） */
+  #mods {
+    position: absolute;
+    left: 18px;
+    top: 704px;
+    margin: 0;
+    font: 11px "Consolas", "Microsoft YaHei", monospace;
+    color: #9fb4d8;
+    white-space: pre;
+  }
+</style>
+</head>
+<body>
+<canvas id="stage" width="1200" height="700"></canvas>
+<div id="status">BOOT</div>
+<pre id="mods"></pre>
+
+<script src="./weather.js"></script>
+<script>
+(function () {
+  "use strict";
+
+  var W = 1200;
+  var H = 700;
+  var TAU = Math.PI * 2;
+  var DISPLAY_T = 4.2;
+  var STEP = 1 / 60;
+
+  var canvas = document.getElementById("stage");
+  var ctx = canvas.getContext("2d", { alpha: false });
+  var statusEl = document.getElementById("status");
+  var modsEl = document.getElementById("mods");
+
+  /* ───────────────── 配置 / 布局 ───────────────── */
+
+  var SEQ = ["clear", "rain", "storm", "night", "sand"];
+
+  var CELLS = [
+    { kind: "clear", zh: "晴", en: "CLEAR", accent: "255, 206, 146", seed: 123 },
+    { kind: "rain", zh: "雨", en: "RAIN", accent: "150, 200, 255", seed: 140 },
+    { kind: "storm", zh: "雷暴", en: "STORM", accent: "184, 200, 255", seed: 157 },
+    { kind: "night", zh: "夜", en: "NIGHT", accent: "126, 168, 235", seed: 174 },
+    { kind: "sand", zh: "沙尘", en: "SAND", accent: "226, 190, 128", seed: 191 }
+  ];
+
+  var LAYOUT = { margin: 18, gap: 10, top: 104, cellH: 474 };
+  LAYOUT.cellW = (W - LAYOUT.margin * 2 - LAYOUT.gap * 4) / 5;
+
+  var PROBE_VIEW = { w: LAYOUT.cellW, h: LAYOUT.cellH };
+
+  var EXPECTED_MODS = {
+    clear: [1, 1, 1],
+    rain: [1, 1, 0.85],
+    storm: [1.25, 1, 0.7],
+    night: [1, 1, 0.55],
+    sand: [1, 0.82, 0.6]
+  };
+
+  var EXPECTED_PARTICLES = { clear: 0, rain: 90, storm: 130, night: 18, sand: 120 };
+
+  /* ───────────────── 自检：计数 / 状态快照 ───────────────── */
+
+  var STATE_KEYS = [
+    "globalCompositeOperation", "globalAlpha", "lineWidth", "lineCap", "lineJoin",
+    "lineDashOffset", "strokeStyle", "fillStyle", "shadowBlur", "font",
+    "textAlign", "textBaseline"
+  ];
+
+  function snapshotState(target) {
+    var out = {};
+    for (var i = 0; i < STATE_KEYS.length; i += 1) out[STATE_KEYS[i]] = String(target[STATE_KEYS[i]]);
+    return out;
+  }
+
+  function createCounter(target) {
+    var count = 0;
+    var active = false;
+
+    function wrapGradient(grad) {
+      if (!grad || typeof grad !== "object" || typeof grad.addColorStop !== "function") return grad;
+      if (!Object.prototype.hasOwnProperty.call(grad, "__counted")) {
+        var original = grad.addColorStop;
+        grad.__counted = true;
+        grad.addColorStop = function () {
+          if (active) count += 1;
+          return original.apply(grad, arguments);
+        };
+      }
+      return grad;
+    }
+
+    var proxy = new Proxy(target, {
+      get: function (obj, prop) {
+        var value = obj[prop];
+        if (typeof value === "function") {
+          return function () {
+            if (active) count += 1;
+            var result = value.apply(obj, arguments);
+            var name = String(prop);
+            if (name === "createLinearGradient" || name === "createRadialGradient" || name === "createPattern") {
+              return wrapGradient(result);
+            }
+            return result;
+          };
+        }
+        return value;
+      },
+      set: function (obj, prop, value) {
+        if (active) count += 1;
+        obj[prop] = value;
+        return true;
+      }
+    });
+
+    return {
+      ctx: proxy,
+      begin: function () { count = 0; active = true; },
+      end: function () { active = false; return count; }
+    };
+  }
+
+  var probeCanvas = document.createElement("canvas");
+  probeCanvas.width = Math.ceil(LAYOUT.cellW);
+  probeCanvas.height = LAYOUT.cellH;
+  var probeCtx = probeCanvas.getContext("2d", { alpha: false });
+  var counter = createCounter(probeCtx);
+
+  /* ───────────────── 自检：结果容器 ───────────────── */
+
+  var errors = [];
+  var stateLeaks = [];
+  var modMismatch = [];
+  var transitionIssues = [];
+  var sequenceIssues = [];
+  var defensiveIssues = [];
+  var seedIssues = [];
+  var budgetIssues = [];
+  var opStats = {};
+  var flashAtCapture = 0;
+  var rippleAtCapture = 0;
+
+  /* ───────────────── 自检 1：modifiers 契约 ───────────────── */
+
+  var checker = new window.BallArenaWeather({ seed: 777 });
+  for (var mi = 0; mi < SEQ.length; mi += 1) {
+    checker.setKind(SEQ[mi]);
+    var mods = checker.modifiers();
+    var want = EXPECTED_MODS[SEQ[mi]];
+    if (mods.lightningRange !== want[0] || mods.accuracy !== want[1] || mods.visibility !== want[2]) {
+      modMismatch.push(SEQ[mi] + "=" + JSON.stringify(mods));
+    }
+  }
+
+  /* ───────────────── 自检 2：0.6s 过渡 ───────────────── */
+
+  var trans = new window.BallArenaWeather({ seed: 9 });
+  trans.setKind("sand");
+  var tr0 = trans.debugState().transition;
+  trans.update(0.1);
+  trans.update(0.1);
+  trans.update(0.1);
+  var tr1 = trans.debugState().transition; // 0.3s → 一半
+  trans.update(0.1);
+  trans.update(0.1);
+  trans.update(0.1);
+  var tr2 = trans.debugState().transition; // 0.6s → 完成
+  trans.update(0.5);
+  var tr3 = trans.debugState().transition; // 之后保持 1
+  if (tr0 !== 0 || Math.abs(tr1 - 0.5) > 0.02 || tr2 !== 1 || tr3 !== 1) {
+    transitionIssues.push("tr=" + [tr0, tr1, tr2, tr3].join("/"));
+  }
+
+  /* ───────────────── 自检 3：next() 顺序 ───────────────── */
+
+  var seq = new window.BallArenaWeather({ seed: 11 });
+  var seqGot = [seq.kind];
+  for (var si = 0; si < 5; si += 1) seqGot.push(seq.next());
+  var seqWant = ["clear", "rain", "storm", "night", "sand", "clear"];
+  if (seqGot.join(",") !== seqWant.join(",")) sequenceIssues.push(seqGot.join(","));
+
+  /* ───────────────── 自检 4：防御性调用 ───────────────── */
+
+  var def = new window.BallArenaWeather();
+  var defCases = [
+    ["null ctx", function () {
+      def.drawBack(null, { w: 32, h: 32 }, 0);
+      def.drawFront(null, { w: 32, h: 32 }, 0);
+    }],
+    ["null view", function () {
+      def.drawBack(probeCtx, null, 0);
+      def.drawFront(probeCtx, null, 0);
+    }],
+    ["零 / 负 view", function () {
+      def.drawBack(probeCtx, { w: 0, h: 0 }, 0);
+      def.drawFront(probeCtx, { w: -4, h: 10 }, 0);
+    }],
+    ["NaN / 缺失 t", function () {
+      def.drawBack(probeCtx, { w: 32, h: 32 }, NaN);
+      def.drawFront(probeCtx, { w: 32, h: 32 }, undefined);
+    }],
+    ["update 边界", function () {
+      def.update();
+      def.update(NaN);
+      def.update(-3);
+      def.update(999);
+    }],
+    ["非法天气", function () {
+      if (def.setKind("nope") !== false) throw new Error("setKind 未拒绝未知天气");
+      if (def.setKind(42) !== false) throw new Error("setKind 未拒绝非字符串");
+    }]
+  ];
+  for (var di = 0; di < defCases.length; di += 1) {
+    try {
+      defCases[di][1]();
+    } catch (err) {
+      defensiveIssues.push(defCases[di][0] + ": " + (err && err.message ? err.message : String(err)));
+    }
+  }
+
+  /* ───────────────── 自检 5：固定种子复现 ───────────────── */
+
+  var seedA = new window.BallArenaWeather({ seed: 123 });
+  var seedB = new window.BallArenaWeather({ seed: 123 });
+  var seedC = new window.BallArenaWeather({ seed: 124 });
+  var seedSame = true;
+  var seedDiff = false;
+  for (var ki = 0; ki < SEQ.length; ki += 1) {
+    seedA.setKind(SEQ[ki]);
+    seedB.setKind(SEQ[ki]);
+    seedC.setKind(SEQ[ki]);
+    var sigA = seedA.debugState().particleSig;
+    var sigB = seedB.debugState().particleSig;
+    var sigC = seedC.debugState().particleSig;
+    if (sigA !== sigB) seedSame = false;
+    if (sigA !== sigC) seedDiff = true;
+  }
+  if (!seedSame) seedIssues.push("同 seed 粒子签名不一致");
+  if (!seedDiff) seedIssues.push("不同 seed 粒子签名相同");
+
+  /* ───────────────── 自检 6：每帧粒子预算 ───────────────── */
+
+  var budgetChecker = new window.BallArenaWeather({ seed: 13 });
+  for (var bi = 0; bi < SEQ.length; bi += 1) {
+    budgetChecker.setKind(SEQ[bi]);
+    var count = budgetChecker.debugState().particles;
+    if (count !== EXPECTED_PARTICLES[SEQ[bi]] || count > 150) {
+      budgetIssues.push(SEQ[bi] + "=" + count);
+    }
+  }
+
+  /* ───────────────── 5 格实例 + 预推进（固定快照） ───────────────── */
+
+  var instances = [];
+  for (var ci = 0; ci < CELLS.length; ci += 1) {
+    var inst = new window.BallArenaWeather({ seed: CELLS[ci].seed });
+    inst.setKind(CELLS[ci].kind);
+    var steps = Math.ceil((DISPLAY_T + 0.5) / STEP); // 保证 0.6s 过渡已走完
+    for (var ps = 0; ps < steps; ps += 1) inst.update(STEP);
+    instances.push(inst);
+  }
+
+  // storm：预推进到闪电衰减中段，截图里能同时看到雨丝 + 分叉电光 + 提亮
+  var storm = instances[2];
+  var guard = 0;
+  while (guard < 2000) {
+    var stormState = storm.debugState();
+    if (stormState.flash > 0 && stormState.flash <= 0.55) break;
+    storm.update(1 / 120);
+    guard += 1;
+  }
+  flashAtCapture = storm.debugState().flash;
+  if (!(flashAtCapture > 0)) errors.push("storm 长时间推进后仍未触发闪电");
+
+  // rain：预推进到一道地面涟漪正处在扩散中段
+  var rain = instances[1];
+  guard = 0;
+  while (guard < 3000) {
+    var rainState = rain.debugState();
+    if (rainState.ripples > 0 && rainState.rippleAge < 0.55) break;
+    rain.update(1 / 120);
+    guard += 1;
+  }
+  rippleAtCapture = rain.debugState().ripples;
+  if (!(rippleAtCapture > 0)) errors.push("rain 长时间推进后仍未触发涟漪");
+
+  /* ───────────────── 自检 7：ctx 状态泄漏 + 每帧调用量 ───────────────── */
+
+  function checkLayerRun(weather, label) {
+    var before = snapshotState(probeCtx);
+    counter.begin();
+    try {
+      weather.drawBack(counter.ctx, PROBE_VIEW, DISPLAY_T);
+      weather.drawFront(counter.ctx, PROBE_VIEW, DISPLAY_T);
+    } catch (err) {
+      errors.push(label + " 抛异常: " + (err && err.message ? err.message : String(err)));
+    }
+    var ops = counter.end();
+    var after = snapshotState(probeCtx);
+    for (var key in before) {
+      if (before[key] !== after[key]) stateLeaks.push(label + "." + key);
+    }
+    return ops;
+  }
+
+  for (var oi = 0; oi < instances.length; oi += 1) {
+    opStats[CELLS[oi].kind] = checkLayerRun(instances[oi], CELLS[oi].kind);
+  }
+
+  /* ───────────────── 绘制小工具 ───────────────── */
+
+  function roundedRect(x, y, w, h, radius) {
+    var rr = Math.min(radius, w / 2, h / 2);
+    ctx.beginPath();
+    if (typeof ctx.roundRect === "function") {
+      ctx.roundRect(x, y, w, h, rr);
+      return;
+    }
+    ctx.moveTo(x + rr, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rr);
+    ctx.arcTo(x + w, y + h, x, y + h, rr);
+    ctx.arcTo(x, y + h, x, y, rr);
+    ctx.arcTo(x, y, x + w, y, rr);
+    ctx.closePath();
+  }
+
+  function drawChip(x, y, text, textColor, fillColor) {
+    ctx.save();
+    ctx.font = '700 10.5px "Microsoft YaHei", "PingFang SC", sans-serif';
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    var width = ctx.measureText(text).width + 20;
+    roundedRect(x, y, width, 19, 9.5);
+    ctx.fillStyle = fillColor;
+    ctx.fill();
+    ctx.strokeStyle = textColor;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = textColor;
+    ctx.fillText(text, x + 10, y + 10);
+    ctx.restore();
+    return width;
+  }
+
+  function drawCellLabel(cell, index, x, y, w) {
+    ctx.save();
+    // 顶部压暗条，保证标签在雨 / 雷暴 / 沙尘上也清晰
+    var strip = ctx.createLinearGradient(x, y, x, y + 46);
+    strip.addColorStop(0, "rgba(3, 6, 14, 0.86)");
+    strip.addColorStop(1, "rgba(3, 6, 14, 0)");
+    ctx.fillStyle = strip;
+    ctx.fillRect(x, y, w, 46);
+
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    ctx.font = '700 14px "Microsoft YaHei", "PingFang SC", sans-serif';
+    ctx.fillStyle = "rgba(240, 246, 255, 0.97)";
+    ctx.fillText(cell.zh + " · " + cell.en, x + 12, y + 19);
+
+    ctx.font = '500 10px "Consolas", "Microsoft YaHei", monospace';
+    ctx.fillStyle = "rgba(" + cell.accent + ", 0.9)";
+    ctx.fillText('kind: "' + cell.kind + '"  ·  seed ' + cell.seed, x + 12, y + 34);
+
+    ctx.textAlign = "right";
+    ctx.font = '700 10px "Consolas", monospace';
+    ctx.fillStyle = "rgba(120, 140, 176, 0.75)";
+    ctx.fillText("0" + (index + 1), x + w - 12, y + 19);
+    ctx.restore();
+  }
+
+  function drawArena(x, y, w, h) {
+    // 竞技场地面
+    var floorY = y + h * 0.6;
+    var floor = ctx.createLinearGradient(x, floorY, x, y + h);
+    floor.addColorStop(0, "rgba(64, 92, 138, 0)");
+    floor.addColorStop(1, "rgba(64, 92, 138, 0.13)");
+    ctx.fillStyle = floor;
+    ctx.fillRect(x, floorY, w, y + h - floorY);
+
+    // 网格
+    ctx.strokeStyle = "rgba(118, 150, 210, 0.09)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (var gx = x + 28; gx < x + w - 6; gx += 56) {
+      ctx.moveTo(gx, y + 30);
+      ctx.lineTo(gx, y + h - 6);
+    }
+    for (var gy = y + 58; gy < y + h - 6; gy += 56) {
+      ctx.moveTo(x + 6, gy);
+      ctx.lineTo(x + w - 6, gy);
+    }
+    ctx.stroke();
+  }
+
+  // 参照物：一个简单的发光球体，用来判断天气层次（背 / 前）。
+  function drawOrb(cx, cy, r, time) {
+    var pulse = 0.5 + 0.5 * Math.sin(time * 2.2);
+    ctx.save();
+
+    ctx.globalCompositeOperation = "lighter";
+    var halo = ctx.createRadialGradient(cx, cy, r * 0.5, cx, cy, r * 2.7);
+    halo.addColorStop(0, "rgba(150, 226, 255, " + (0.2 + pulse * 0.1).toFixed(3) + ")");
+    halo.addColorStop(0.45, "rgba(120, 200, 255, 0.07)");
+    halo.addColorStop(1, "rgba(120, 200, 255, 0)");
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 2.7, 0, TAU);
+    ctx.fill();
+    ctx.globalCompositeOperation = "source-over";
+
+    var body = ctx.createRadialGradient(cx - r * 0.36, cy - r * 0.42, r * 0.05, cx, cy, r * 1.06);
+    body.addColorStop(0, "#f4feff");
+    body.addColorStop(0.22, "#c4f2ff");
+    body.addColorStop(0.55, "#51bce0");
+    body.addColorStop(0.85, "#0e3552");
+    body.addColorStop(1, "#071523");
+    ctx.fillStyle = body;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, TAU);
+    ctx.fill();
+
+    ctx.strokeStyle = "rgba(178, 234, 255, " + (0.28 + pulse * 0.2).toFixed(3) + ")";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r - 0.5, 0, TAU);
+    ctx.stroke();
+
+    ctx.fillStyle = "rgba(255, 255, 255, 0.8)";
+    ctx.beginPath();
+    ctx.ellipse(cx - r * 0.32, cy - r * 0.38, r * 0.22, r * 0.1, -0.55, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  /* ───────────────── 页面绘制 ───────────────── */
+
+  function drawBackground() {
+    ctx.fillStyle = "#05070e";
+    ctx.fillRect(0, 0, W, H);
+
+    var glow = ctx.createRadialGradient(W * 0.5, 300, 60, W * 0.5, 300, 640);
+    glow.addColorStop(0, "rgba(80, 120, 190, 0.1)");
+    glow.addColorStop(1, "rgba(80, 120, 190, 0)");
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.strokeStyle = "rgba(120, 150, 210, 0.05)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (var gx = 24; gx < W; gx += 48) {
+      ctx.moveTo(gx, 96);
+      ctx.lineTo(gx, 586);
+    }
+    for (var gy = 104; gy < 586; gy += 48) {
+      ctx.moveTo(12, gy);
+      ctx.lineTo(W - 12, gy);
+    }
+    ctx.stroke();
+  }
+
+  function drawHeader() {
+    ctx.save();
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = "rgba(234, 240, 252, 0.97)";
+    ctx.font = '700 25px "Microsoft YaHei", "PingFang SC", sans-serif';
+    ctx.fillText("天气与时段视觉测试", 24, 43);
+
+    ctx.fillStyle = "rgba(126, 143, 176, 0.95)";
+    ctx.font = '500 12px "Microsoft YaHei", "PingFang SC", sans-serif';
+    ctx.fillText("BALL ARENA · window.BallArenaWeather({ seed }) · drawBack / drawFront / update(dt) / modifiers() · 纯 Canvas2D，无 CDN / 无构建", 24, 67);
+
+    ctx.textAlign = "right";
+    ctx.fillStyle = "rgba(108, 124, 154, 0.92)";
+    ctx.font = '500 11px "Consolas", "Microsoft YaHei", monospace';
+    ctx.fillText("t = " + DISPLAY_T.toFixed(2) + "s 快照 · 每格独立实例", W - 24, 67);
+
+    drawChip(24, 78, "drawBack → 角色背后（湿痕 / 雾 / 夜色）", "rgba(150, 200, 255, 0.95)", "rgba(70, 120, 200, 0.18)");
+    drawChip(322, 78, "drawFront → 角色前面（雨丝 / 沙尘 / 闪电 / 暗角）", "rgba(200, 214, 244, 0.95)", "rgba(90, 110, 170, 0.2)");
+    drawChip(684, 78, "modifiers() → 玩法影响", "rgba(255, 210, 150, 0.95)", "rgba(210, 160, 70, 0.18)");
+    ctx.restore();
+  }
+
+  function drawCell(cell, weather, index) {
+    var x = LAYOUT.margin + index * (LAYOUT.cellW + LAYOUT.gap);
+    var y = LAYOUT.top;
+    var w = LAYOUT.cellW;
+    var h = LAYOUT.cellH;
+
+    ctx.save();
+    // 卡片底
+    roundedRect(x, y, w, h, 12);
+    var bg = ctx.createLinearGradient(x, y, x, y + h);
+    bg.addColorStop(0, "#0d1730");
+    bg.addColorStop(0.52, "#0e1932");
+    bg.addColorStop(1, "#080d18");
+    ctx.fillStyle = bg;
+    ctx.fill();
+
+    // 内容裁剪
+    roundedRect(x, y, w, h, 12);
+    ctx.clip();
+
+    drawArena(x, y, w, h);
+
+    // 天气模块：先背后前，view 坐标相对格子左上角
+    ctx.save();
+    ctx.translate(x, y);
+    weather.drawBack(ctx, PROBE_VIEW, DISPLAY_T);
+    drawOrb(w * 0.5, h * 0.54, 26, DISPLAY_T + index * 0.7);
+    weather.drawFront(ctx, PROBE_VIEW, DISPLAY_T);
+    ctx.restore();
+
+    ctx.restore(); // 解除裁剪
+
+    // 边框 + 顶部高光
+    roundedRect(x + 0.5, y + 0.5, w - 1, h - 1, 12);
+    ctx.strokeStyle = "rgba(150, 178, 230, 0.16)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(" + cell.accent + ", 0.42)";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(x + 16, y + 1);
+    ctx.lineTo(x + w - 16, y + 1);
+    ctx.stroke();
+
+    drawCellLabel(cell, index, x, y, w);
+  }
+
+  function drawFooter() {
+    ctx.save();
+    ctx.strokeStyle = "rgba(120, 150, 210, 0.14)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(LAYOUT.margin, 586.5);
+    ctx.lineTo(W - LAYOUT.margin, 586.5);
+    ctx.stroke();
+
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    ctx.font = '700 12px "Microsoft YaHei", "PingFang SC", sans-serif';
+    ctx.fillStyle = "rgba(206, 218, 240, 0.95)";
+    ctx.fillText("modifiers() 快照 · 每格独立实例（seed 123–191）", LAYOUT.margin, 604);
+
+    ctx.textAlign = "right";
+    ctx.font = '500 10px "Consolas", "Microsoft YaHei", monospace';
+    ctx.fillStyle = "rgba(126, 143, 176, 0.9)";
+    ctx.fillText("契约核对：lightningRange / accuracy / visibility", W - LAYOUT.margin, 604);
+
+    // 每格 JSON：拆成 3 行放进对应列下方
+    ctx.font = '500 9.5px "Consolas", "Microsoft YaHei", monospace';
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (var i = 0; i < CELLS.length; i += 1) {
+      var json = JSON.stringify(instances[i].modifiers());
+      var parts = json.slice(1, -1).split(",");
+      var cx = LAYOUT.margin + i * (LAYOUT.cellW + LAYOUT.gap) + LAYOUT.cellW / 2;
+      ctx.fillStyle = "rgba(" + CELLS[i].accent + ", 0.92)";
+      ctx.fillText("{" + parts[0] + ",", cx, 618);
+      ctx.fillText(" " + parts[1] + ",", cx, 631);
+      ctx.fillText(" " + parts[2] + "}", cx, 644);
+    }
+
+    // 自检结论
+    var failList = [];
+    if (errors.length) failList.push("异常 " + errors.join(" | "));
+    if (stateLeaks.length) failList.push("状态泄漏 " + stateLeaks.join(","));
+    if (modMismatch.length) failList.push("modifiers 不符 " + modMismatch.join(","));
+    if (transitionIssues.length) failList.push("过渡 " + transitionIssues.join(","));
+    if (sequenceIssues.length) failList.push("顺序 " + sequenceIssues.join(","));
+    if (defensiveIssues.length) failList.push("防御 " + defensiveIssues.join(" | "));
+    if (seedIssues.length) failList.push("种子 " + seedIssues.join(" | "));
+    if (budgetIssues.length) failList.push("粒子 " + budgetIssues.join(","));
+    var ok = failList.length === 0;
+
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = '600 10.5px "Consolas", "Microsoft YaHei", monospace';
+    ctx.fillStyle = ok ? "rgba(116, 216, 166, 0.95)" : "rgba(255, 118, 118, 0.97)";
+    ctx.fillText(
+      ok
+        ? "SELF-TEST OK · 无异常 · ctx 状态零泄漏 · modifiers 契约一致 · 0.6s 过渡淡入 · next() 顺序正确 · 同 seed 粒子复现 · 防御性调用通过"
+        : "SELF-TEST FAIL · " + failList.join(" · "),
+      W / 2, 664
+    );
+
+    ctx.font = '500 10px "Consolas", "Microsoft YaHei", monospace';
+    ctx.fillStyle = "rgba(150, 170, 205, 0.92)";
+    ctx.fillText(
+      "ctx 调用/帧（drawBack + drawFront）：clear " + opStats.clear +
+      " · rain " + opStats.rain +
+      " · storm " + opStats.storm +
+      " · night " + opStats.night +
+      " · sand " + opStats.sand,
+      W / 2, 678
+    );
+
+    ctx.fillStyle = "rgba(126, 143, 176, 0.92)";
+    ctx.fillText(
+      "粒子/帧：clear 0 · rain 90 · storm 130 · night 18 · sand 120（全部 ≤ 150）" +
+      " · 实测闪电 flash=" + flashAtCapture.toFixed(2) + " · 涟漪 ripples=" + rippleAtCapture,
+      W / 2, 692
+    );
+    ctx.restore();
+    return ok;
+  }
+
+  /* ───────────────── 主流程：先自检，再出图 ───────────────── */
+
+  drawBackground();
+  drawHeader();
+  for (var vi = 0; vi < CELLS.length; vi += 1) {
+    drawCell(CELLS[vi], instances[vi], vi);
+  }
+  var ok = drawFooter();
+
+  var modsJson = {};
+  for (var mi2 = 0; mi2 < CELLS.length; mi2 += 1) {
+    modsJson[CELLS[mi2].kind] = instances[mi2].modifiers();
+  }
+
+  var summary = {
+    ok: ok,
+    opsPerFrame: opStats,
+    particles: EXPECTED_PARTICLES,
+    flashAtCapture: flashAtCapture,
+    rippleAtCapture: rippleAtCapture,
+    modifiers: modsJson,
+    errors: errors,
+    stateLeaks: stateLeaks,
+    modMismatch: modMismatch,
+    transitionIssues: transitionIssues,
+    sequenceIssues: sequenceIssues,
+    defensiveIssues: defensiveIssues,
+    seedIssues: seedIssues,
+    budgetIssues: budgetIssues
+  };
+  window.__BALL_ARENA_WEATHER_TEST__ = summary;
+
+  modsEl.textContent = CELLS.map(function (cell) {
+    return cell.kind + " " + JSON.stringify(modsJson[cell.kind]);
+  }).join("\n");
+
+  statusEl.textContent = (ok ? "SELFTEST=OK" : "SELFTEST=FAIL") +
+    " ops=" + JSON.stringify(opStats) +
+    " leaks=" + (stateLeaks.length ? stateLeaks.join(",") : "none") +
+    " errors=" + (failListForDom().length ? failListForDom().join("; ") : "none") +
+    " flash=" + flashAtCapture.toFixed(2) +
+    " ripples=" + rippleAtCapture;
+  document.body.setAttribute("data-selftest", ok ? "ok" : "fail");
+  document.title = (ok ? "OK" : "FAIL") + " · 天气与时段测试 · BALL ARENA";
+
+  function failListForDom() {
+    return errors.concat(stateLeaks, modMismatch, transitionIssues, sequenceIssues,
+      defensiveIssues, seedIssues, budgetIssues);
+  }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,1057 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>可互动竞技场测试 · 反射墙 / 掩体 / 危险区 · BALL ARENA</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 1200px;
+    height: 760px;
+    overflow: hidden;
+    background: #05070e;
+    color: #dfe9f7;
+    font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+  }
+  canvas {
+    display: block;
+    width: 1200px;
+    height: 760px;
+  }
+  #title {
+    position: absolute;
+    left: 24px;
+    top: 16px;
+    pointer-events: none;
+    text-shadow: 0 2px 12px rgba(0, 0, 0, 0.85);
+  }
+  #title .t1 {
+    font-size: 21px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    color: rgba(238, 246, 255, 0.98);
+  }
+  #title .t2 {
+    margin-top: 5px;
+    font-size: 11px;
+    color: rgba(132, 158, 196, 0.95);
+    font-family: Consolas, "Microsoft YaHei", monospace;
+  }
+  #hud {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: 1200px;
+    height: 92px;
+    box-sizing: border-box;
+    padding: 10px 24px 8px;
+    background: linear-gradient(180deg, rgba(5, 7, 14, 0) 0%, rgba(5, 7, 14, 0.82) 26%, rgba(5, 7, 14, 0.97) 62%, #05070e 100%);
+    pointer-events: none;
+  }
+  #stats {
+    font: 12px/1.45 Consolas, "Microsoft YaHei", monospace;
+    color: rgba(184, 205, 232, 0.95);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #stats b { color: #8fe8ff; font-weight: 600; }
+  #checks {
+    margin-top: 5px;
+    font: 11px/1.4 Consolas, "Microsoft YaHei", monospace;
+    color: rgba(150, 170, 198, 0.92);
+    white-space: nowrap;
+  }
+  #checks .summary { font-weight: 700; margin-right: 10px; }
+  #checks .summary.ok { color: #78e0ac; }
+  #checks .summary.bad { color: #ff8080; }
+  #checks .chip { margin-right: 12px; }
+  #checks .chip.ok { color: rgba(136, 226, 180, 0.95); }
+  #checks .chip.bad { color: rgba(255, 128, 128, 0.98); }
+  #checks .metric { color: rgba(120, 148, 184, 0.9); }
+  /* 供 --dump-dom 验收自检结果，视觉上不占位 */
+  #status {
+    position: absolute;
+    left: -9999px;
+    top: 0;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+</style>
+</head>
+<body>
+<canvas id="stage" width="1200" height="760"></canvas>
+
+<div id="title">
+  <div class="t1">球球竞技场 · 可互动竞技场模块</div>
+  <div class="t2">arena-hazards.js · seed 7 · world 1400 × 900 · 反射墙 / 可摧毁掩体 / 危险区</div>
+</div>
+
+<div id="hud">
+  <div id="stats">初始化…</div>
+  <div id="checks"></div>
+</div>
+
+<div id="status">BOOT</div>
+
+<script src="./arena-hazards.js"></script>
+<script>
+(function () {
+  "use strict";
+
+  var W = 1200;
+  var H = 760;
+  var HUD_H = 92;
+  var PLAY_H = H - HUD_H;
+  var TAU = Math.PI * 2;
+
+  var canvas = document.getElementById("stage");
+  var ctx = canvas.getContext("2d", { alpha: false });
+  var statsEl = document.getElementById("stats");
+  var checksEl = document.getElementById("checks");
+  var statusEl = document.getElementById("status");
+
+  var Arena = window.BallArenaArena;
+  if (typeof Arena !== "function") {
+    statusEl.textContent = "SELFTEST=FAIL missing window.BallArenaArena";
+    document.body.setAttribute("data-selftest", "fail");
+    statsEl.textContent = "加载失败：arena-hazards.js 未挂载 window.BallArenaArena";
+    return;
+  }
+
+  /* ───────────────── 相机与世界/屏幕映射 ───────────────── */
+
+  var camScale = Math.min((W - 100) / 1400, (PLAY_H - 50) / 900);
+  var camX = W / 2;
+  var camY = PLAY_H / 2;
+
+  function worldToScreenX(x) { return camX + x * camScale; }
+  function worldToScreenY(y) { return camY + y * camScale; }
+
+  /* ───────────────── 竞技场实例 + 布局 ───────────────── */
+
+  var arena = new Arena({ seed: 7 });
+  arena.build({ w: W, h: H });
+
+  /* 参照球：在避开掩体/危险区/墙体空位上找两个点。 */
+  function spotFree(x, y, margin) {
+    var i;
+    for (i = 0; i < arena.covers.length; i += 1) {
+      var c = arena.covers[i];
+      if (Math.hypot(c.x - x, c.y - y) < c.r + margin) return false;
+    }
+    for (i = 0; i < arena.hazards.length; i += 1) {
+      var h = arena.hazards[i];
+      if (Math.hypot(h.x - x, h.y - y) < h.r * 0.85 + margin) return false;
+    }
+    for (i = 0; i < arena.walls.length; i += 1) {
+      var w = arena.walls[i];
+      var half = w.len * 0.5;
+      var ax = w.x - w.dirX * half;
+      var ay = w.y - w.dirY * half;
+      var bx = w.x + w.dirX * half;
+      var by = w.y + w.dirY * half;
+      var dx = bx - ax;
+      var dy = by - ay;
+      var lenSq = dx * dx + dy * dy;
+      var t = lenSq > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / lenSq)) : 0;
+      if (Math.hypot(x - (ax + dx * t), y - (ay + dy * t)) < w.thick * 0.5 + margin) return false;
+    }
+    return true;
+  }
+
+  function pickSpots() {
+    var candidates = [
+      [-250, -150], [250, 150], [-150, 220], [220, -220],
+      [-330, 120], [330, -120], [0, -260], [0, 260], [-380, -40], [380, 40]
+    ];
+    var spots = [];
+    for (var i = 0; i < candidates.length && spots.length < 2; i += 1) {
+      if (spotFree(candidates[i][0], candidates[i][1], 38)) spots.push({ x: candidates[i][0], y: candidates[i][1] });
+    }
+    while (spots.length < 2) spots.push({ x: spots.length === 0 ? -260 : 260, y: 0 });
+    return spots;
+  }
+
+  var spots = pickSpots();
+  var fighters = [
+    { x: spots[0].x, y: spots[0].y, r: 25, rgb: "126, 222, 255", light: "#eefcff", color: "#49b8ef", deep: "#07233a", phase: 0.7, tag: "P1 · 弹道发射位" },
+    { x: spots[1].x, y: spots[1].y, r: 25, rgb: "255, 132, 196", light: "#fff0f8", color: "#d4488e", deep: "#360a24", phase: 2.9, tag: "P2 · 参照球" }
+  ];
+
+  /* ───────────────── 模拟弹道（用 arena.reflect 反弹） ───────────────── */
+
+  var SHOT_DEFS = [
+    { x: -260, y: -60, ang: 0.55, spd: 270, r: 7, rgb: "122, 220, 255", core: "236, 252, 255" },
+    { x: 120, y: 150, ang: 2.50, spd: 300, r: 8, rgb: "255, 152, 96", core: "255, 238, 206" },
+    { x: 330, y: -120, ang: 3.60, spd: 245, r: 6, rgb: "255, 126, 176", core: "255, 232, 244" },
+    { x: -350, y: 190, ang: -1.12, spd: 320, r: 7, rgb: "168, 140, 255", core: "238, 228, 255" },
+    { x: -60, y: -250, ang: 1.40, spd: 280, r: 9, rgb: "130, 255, 206", core: "232, 255, 246" },
+    { x: 420, y: 60, ang: 2.90, spd: 258, r: 6, rgb: "255, 210, 120", core: "255, 248, 220" }
+  ];
+
+  var shots = SHOT_DEFS.map(function (d) {
+    return {
+      x: d.x, y: d.y,
+      vx: Math.cos(d.ang) * d.spd, vy: Math.sin(d.ang) * d.spd,
+      r: d.r, rgb: d.rgb, core: d.core,
+      trail: []
+    };
+  });
+
+  /* 追击弹：两个参照球交替发射，命中掩体时调用 arena.hitPanel 扣血。 */
+  var seekers = [];
+  var launchers = [
+    { fighter: fighters[0], cd: 0.15, interval: 0.55, rgb: "150, 235, 255" },
+    { fighter: fighters[1], cd: 0.55, interval: 0.55, rgb: "255, 168, 214" }
+  ];
+
+  /* 测试页自己的命中特效（不占模块 120 粒子的预算）。 */
+  var fx = [];
+
+  function addRing(x, y, rgb, life) {
+    if (fx.length > 90) fx.shift();
+    fx.push({ kind: "ring", x: x, y: y, r: 5, life: life || 0.4, maxLife: life || 0.4, rgb: rgb });
+  }
+  function addBurst(x, y, rgb, count) {
+    for (var i = 0; i < count; i += 1) {
+      if (fx.length > 90) break;
+      var a = Math.random() * TAU;
+      var sp = 50 + Math.random() * 150;
+      fx.push({
+        kind: "spark", x: x, y: y,
+        vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+        size: 1.2 + Math.random() * 1.8,
+        life: 0.2 + Math.random() * 0.25,
+        rgb: rgb
+      });
+    }
+  }
+
+  /* ───────────────── 布局自检（可复现性等） ───────────────── */
+
+  function freshArena(seed) {
+    var a = new Arena({ seed: seed === undefined ? 7 : seed });
+    a.build({ w: W, h: H });
+    return a;
+  }
+
+  function layoutHash(a) {
+    return JSON.stringify({
+      walls: a.walls.map(function (w) { return [w.x, w.y, w.len, +w.angle.toFixed(4)]; }),
+      hazards: a.hazards.map(function (h) { return [h.type, +h.x.toFixed(3), +h.y.toFixed(3), +h.r.toFixed(3)]; }),
+      covers: a.covers.map(function (c) {
+        return [+c.x.toFixed(3), +c.y.toFixed(3), +c.r.toFixed(3), c.verts.length, c.hp];
+      })
+    });
+  }
+
+  /* ───────────────── 自检：断言集合 ───────────────── */
+
+  var checks = [];
+  var runtimeErrors = [];
+  var maxParticles = 0;
+
+  window.addEventListener("error", function (event) {
+    runtimeErrors.push(event && event.message ? event.message : "unknown error");
+  });
+
+  function addCheck(name, result) {
+    checks.push({ name: name, ok: !!(result && result.ok), detail: (result && result.detail) || "" });
+  }
+
+  function runCheck(name, fn) {
+    try {
+      addCheck(name, fn());
+    } catch (err) {
+      addCheck(name, { ok: false, detail: err && err.message ? err.message : String(err) });
+    }
+  }
+
+  function snapshotState(target) {
+    var keys = [
+      "globalAlpha", "globalCompositeOperation", "lineWidth", "lineCap", "lineJoin",
+      "lineDashOffset", "miterLimit", "strokeStyle", "fillStyle", "shadowBlur",
+      "shadowColor", "font", "textAlign", "textBaseline"
+    ];
+    var out = {};
+    for (var i = 0; i < keys.length; i += 1) out[keys[i]] = String(target[keys[i]]);
+    var m = target.getTransform();
+    out.__transform = [m.a, m.b, m.c, m.d, m.e, m.f].join(",");
+    out.__lineDash = target.getLineDash().join(",");
+    return out;
+  }
+
+  // 用离屏 canvas + Proxy 统计 save/restore 配平，并对比绘制前后的外部 ctx 状态。
+  function auditCtxLeak() {
+    var off = document.createElement("canvas");
+    off.width = W;
+    off.height = H;
+    var octx = off.getContext("2d");
+    if (!octx) return { ok: false, detail: "无法创建离屏 ctx" };
+    octx.setTransform(camScale, 0, 0, camScale, camX, camY);
+    var before = snapshotState(octx);
+    var depth = 0;
+    var maxDepth = 0;
+    var saves = 0;
+    var restores = 0;
+    var err = null;
+
+    var proxy = new Proxy(octx, {
+      get: function (target, prop) {
+        if (prop === "save") {
+          return function () { depth += 1; saves += 1; if (depth > maxDepth) maxDepth = depth; return target.save(); };
+        }
+        if (prop === "restore") {
+          return function () { depth -= 1; restores += 1; return target.restore(); };
+        }
+        var value = target[prop];
+        if (typeof value === "function") return value.bind(target);
+        return value;
+      },
+      set: function (target, prop, value) { target[prop] = value; return true; }
+    });
+
+    try {
+      arena.drawBack(proxy, simT);
+      arena.drawFront(proxy, simT);
+    } catch (e) {
+      err = e && e.message ? e.message : String(e);
+    }
+
+    var after = snapshotState(octx);
+    var leaks = [];
+    for (var key in before) {
+      if (Object.prototype.hasOwnProperty.call(before, key) && before[key] !== after[key]) leaks.push(key);
+    }
+    var ok = !err && depth === 0 && saves === restores && leaks.length === 0 && maxDepth >= 2;
+    return {
+      ok: ok,
+      detail: err
+        ? "异常: " + err
+        : (leaks.length
+          ? "外部状态泄漏: " + leaks.join(",")
+          : "save/restore " + saves + "/" + restores + "，最大嵌套 " + maxDepth + "，外部状态 0 泄漏"),
+      saves: saves
+    };
+  }
+
+  function advanceShot(shot, target, steps, dt) {
+    for (var i = 0; i < steps; i += 1) {
+      shot.x += shot.vx * dt;
+      shot.y += shot.vy * dt;
+      if (target.reflect(shot)) return true;
+    }
+    return false;
+  }
+
+  // 竖直墙：法线分量必须反转，切向分量与速度大小必须保持，弹道要被推到墙外侧。
+  function checkVerticalReflect() {
+    var a = freshArena(7);
+    var wall = null;
+    for (var i = 0; i < a.walls.length; i += 1) {
+      var w = a.walls[i];
+      if (Math.abs(w.nx) > 0.999 && w.x < 0) { wall = w; break; }
+    }
+    if (!wall) return { ok: false, detail: "找不到竖直反射墙" };
+    var shot = { x: wall.x - 180, y: wall.y + 40, vx: 260, vy: 110, r: 5 };
+    var vn0 = shot.vx * wall.nx + shot.vy * wall.ny;
+    var vt0 = shot.vx * wall.dirX + shot.vy * wall.dirY;
+    var sp0 = Math.hypot(shot.vx, shot.vy);
+    var bounced = advanceShot(shot, a, 240, 1 / 120);
+    var vn1 = shot.vx * wall.nx + shot.vy * wall.ny;
+    var vt1 = shot.vx * wall.dirX + shot.vy * wall.dirY;
+    var sp1 = Math.hypot(shot.vx, shot.vy);
+    var normalPos = (shot.x - wall.x) * wall.nx + (shot.y - wall.y) * wall.ny;
+    var hitRecorded = wall.flash > 0.29 && wall.hits === 1;
+    var ok = bounced
+      && Math.abs(vn1 + vn0) < 0.5
+      && Math.abs(vt1 - vt0) < 0.5
+      && Math.abs(sp1 - sp0) < 0.5
+      && normalPos > wall.thick * 0.5
+      && normalPos < wall.thick * 0.5 + shot.r + 3
+      && hitRecorded;
+    return {
+      ok: ok,
+      detail: "vn " + vn0.toFixed(1) + " → " + vn1.toFixed(1) + "，vt " + vt0.toFixed(1) + " → " + vt1.toFixed(1) +
+        "，推出 " + normalPos.toFixed(1) + "px，flash " + wall.flash.toFixed(2) + "s"
+    };
+  }
+
+  // 水平墙：法线分量（vy）必须反转。
+  function checkHorizontalReflect() {
+    var a = freshArena(7);
+    var wall = null;
+    for (var i = 0; i < a.walls.length; i += 1) {
+      var w = a.walls[i];
+      if (Math.abs(w.ny) > 0.999 && w.y < 0) { wall = w; break; }
+    }
+    if (!wall) return { ok: false, detail: "找不到水平反射墙" };
+    var shot = { x: wall.x + 30, y: wall.y + 150, vx: 70, vy: -210, r: 5 };
+    var vn0 = shot.vx * wall.nx + shot.vy * wall.ny;
+    var vt0 = shot.vx * wall.dirX + shot.vy * wall.dirY;
+    var bounced = advanceShot(shot, a, 240, 1 / 120);
+    var vn1 = shot.vx * wall.nx + shot.vy * wall.ny;
+    var vt1 = shot.vx * wall.dirX + shot.vy * wall.dirY;
+    var ok = bounced && Math.abs(vn1 + vn0) < 0.5 && Math.abs(vt1 - vt0) < 0.5;
+    return { ok: ok, detail: "vn " + vn0.toFixed(1) + " → " + vn1.toFixed(1) + "，vt " + vt0.toFixed(1) + " → " + vt1.toFixed(1) };
+  }
+
+  // 背向墙飞行的弹道不得被反弹。
+  function checkAwayShot() {
+    var a = freshArena(7);
+    var wall = null;
+    for (var i = 0; i < a.walls.length; i += 1) {
+      if (Math.abs(a.walls[i].nx) > 0.999 && a.walls[i].x < 0) { wall = a.walls[i]; break; }
+    }
+    if (!wall) return { ok: false, detail: "找不到竖直反射墙" };
+    var shot = { x: wall.x - 70, y: wall.y + 10, vx: -160, vy: 45, r: 5 };
+    var res = a.reflect(shot);
+    var ok = res === false && shot.vx === -160 && shot.vy === 45;
+    return { ok: ok, detail: "reflect=" + res + "，速度保持 " + shot.vx + "," + shot.vy };
+  }
+
+  // 高速弹道跨帧扫掠：单帧穿过整面墙也必须被拦下。
+  function checkTunneling() {
+    var a = freshArena(7);
+    var wall = null;
+    for (var i = 0; i < a.walls.length; i += 1) {
+      if (Math.abs(a.walls[i].nx) > 0.999 && a.walls[i].x < 0) { wall = a.walls[i]; break; }
+    }
+    if (!wall) return { ok: false, detail: "找不到竖直反射墙" };
+    var shot = { x: wall.x - 260, y: wall.y, vx: 22800, vy: 0, r: 4 };
+    a.reflect(shot);          // 先登记上一帧位置
+    shot.x += shot.vx / 60;   // 单帧 380px，直接穿过墙体
+    var caught = a.reflect(shot);
+    var ok = caught === true && shot.vx < 0 && (shot.x - wall.x) * wall.nx > 0;
+    return { ok: ok, detail: "单帧位移 380px 仍被拦下，vx " + shot.vx.toFixed(0) };
+  }
+
+  function checkHazard() {
+    var a = freshArena(7);
+    var lava = null;
+    var voidHaz = null;
+    for (var i = 0; i < a.hazards.length; i += 1) {
+      if (a.hazards[i].type === "lava" && !lava) lava = a.hazards[i];
+      if (a.hazards[i].type === "void" && !voidHaz) voidHaz = a.hazards[i];
+    }
+    if (!lava || !voidHaz) return { ok: false, detail: "危险区类型缺失" };
+    var inLava = a.hazardAt(lava.x, lava.y);
+    var inVoid = a.hazardAt(voidHaz.x, voidHaz.y);
+    var outside = a.hazardAt(0, -440);
+    var nanSafe = a.hazardAt(NaN, 0) === null;
+    var ok = !!inLava && inLava.type === "lava" && inLava.dps === 6
+      && !!inVoid && inVoid.type === "void" && inVoid.dps === 5
+      && outside === null && nanSafe;
+    return {
+      ok: ok,
+      detail: "lava {" + (inLava && inLava.type) + ", dps " + (inLava && inLava.dps) + "}，void {" +
+        (inVoid && inVoid.type) + ", dps " + (inVoid && inVoid.dps) + "}，圈外 " + outside
+    };
+  }
+
+  function checkCoverDestruction() {
+    var a = freshArena(7);
+    var cover = a.covers[0];
+    var listed = a.damageAt(cover.x, cover.y, cover.r).indexOf(cover) >= 0;
+    var hits = 0;
+    for (var i = 0; i < 3; i += 1) {
+      var hit = a.hitPanel(cover.x, cover.y, 2);
+      if (hit === cover) hits += 1;
+    }
+    var particleCount = a.getParticleCount();
+    var brokenOk = hits === 3 && cover.hp === 0 && cover.broken === true && cover.shatterT > 0 && particleCount >= 8 && particleCount <= 120;
+    for (var u = 0; u < 8; u += 1) a.update(0.1, u * 0.1);
+    var deadOk = cover.dead === true
+      && a.damageAt(cover.x, cover.y, 2).length === 0
+      && a.hitPanel(cover.x, cover.y, 2) === null;
+    var ok = listed && brokenOk && deadOk;
+    return {
+      ok: ok,
+      detail: "3 击 → hp " + cover.hp + "，碎裂粒子 " + particleCount + "，0.8s 后 dead=" + cover.dead
+    };
+  }
+
+  function checkDeterminism() {
+    var a1 = freshArena(7);
+    var a2 = freshArena(7);
+    var a3 = freshArena(8);
+    var h1 = layoutHash(a1);
+    var ok = h1 === layoutHash(a2) && h1 !== layoutHash(a3);
+    return { ok: ok, detail: "seed 7 两次一致；seed 8 不同（" + h1.length + "B 布局指纹）" };
+  }
+
+  function checkLayoutCounts() {
+    var wallsOk = arena.walls.length >= 3 && arena.walls.length <= 4;
+    var coversOk = arena.covers.length >= 6 && arena.covers.length <= 8;
+    var hazardsOk = arena.hazards.length >= 2 && arena.hazards.length <= 3;
+    var fresh = freshArena(21);
+    var freshOk = fresh.walls.length >= 3 && fresh.covers.length >= 6 && fresh.hazards.length >= 2;
+    return {
+      ok: wallsOk && coversOk && hazardsOk && freshOk,
+      detail: "墙 " + arena.walls.length + " / 掩体 " + arena.covers.length + " / 危险区 " + arena.hazards.length
+    };
+  }
+
+  function checkParticleBudget() {
+    var ok = maxParticles <= 120 && arena.getParticleCount() <= 120;
+    return { ok: ok, detail: "预演峰值 " + maxParticles + " / 120，当前 " + arena.getParticleCount() };
+  }
+
+  function checkDefensiveInputs() {
+    var a = new Arena({ seed: 5 });
+    a.build(null);
+    var threwError = null;
+    try {
+      a.update(null, null);
+      a.drawBack(null, null);
+      a.drawFront(null, null);
+      a.reflect(null);
+      a.reflect(undefined);
+      a.reflect({});
+      a.reflect({ x: NaN, y: 0, vx: 1, vy: 0, r: 2 });
+      a.hazardAt(NaN, NaN);
+      a.hazardAt(undefined);
+      a.damageAt(undefined, null, NaN);
+      a.hitPanel(NaN, 0);
+      a.hitPanel();
+      a.build(undefined);
+      a.update(1e9, NaN);
+    } catch (e) {
+      threwError = e;
+    }
+    var ok = !threwError && a.reflect(null) === false && a.hazardAt(NaN, 0) === null && a.damageAt(NaN, 0).length === 0 && a.hitPanel(NaN, 0) === null;
+    return { ok: ok, detail: threwError ? "抛异常: " + threwError.message : "null / NaN / 缺字段全部安全，0 异常" };
+  }
+
+  function checkNoRuntimeError(audit) {
+    var ok = runtimeErrors.length === 0 && !audit.exception && preSimError === null;
+    return {
+      ok: ok,
+      detail: ok ? "预演 + 离屏绘制 0 异常" : runtimeErrors.concat(audit.exception || [], preSimError ? [preSimError] : []).join(" | ")
+    };
+  }
+
+  /* ───────────────── 场景更新 ───────────────── */
+
+  var simT = 0;
+  var resetCd = 2.4;
+
+  function step(dt) {
+    simT += dt;
+    arena.update(dt, simT);
+
+    updateShots(dt);
+    updateSeekers(dt);
+    updateFx(dt);
+
+    if (arena.getParticleCount() > maxParticles) maxParticles = arena.getParticleCount();
+
+    // 全部掩体被摧毁后，隔几秒重建战场，方便长时间打开演示。
+    var alive = 0;
+    for (var i = 0; i < arena.covers.length; i += 1) {
+      var c = arena.covers[i];
+      if (!c.dead && !c.broken && c.hp > 0) alive += 1;
+    }
+    if (alive === 0) {
+      resetCd -= dt;
+      if (resetCd <= 0) {
+        arena.build({ w: W, h: H });
+        addRing(fighters[0].x, fighters[0].y, "150, 230, 255", 0.5);
+        resetCd = 3;
+      }
+    } else {
+      resetCd = 2.4;
+    }
+  }
+
+  function updateShots(dt) {
+    for (var i = 0; i < shots.length; i += 1) {
+      var s = shots[i];
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+
+      // 反射墙：契约接口，直接就地反弹。
+      if (arena.reflect(s)) {
+        addRing(s.x, s.y, "170, 240, 255", 0.42);
+      } else {
+        // 掩体按圆形障碍处理，让弹道在掩体表面反弹（演示交互）。
+        bounceOffCovers(s);
+      }
+
+      // 极端情况下越过外沿：手动兜底，保证弹道留在竞技场栅栏内。
+      if (s.x > 556) { s.x = 556; s.vx = -Math.abs(s.vx); }
+      if (s.x < -556) { s.x = -556; s.vx = Math.abs(s.vx); }
+      if (s.y > 360) { s.y = 360; s.vy = -Math.abs(s.vy); }
+      if (s.y < -360) { s.y = -360; s.vy = Math.abs(s.vy); }
+
+      s.trail.push({ x: s.x, y: s.y });
+      if (s.trail.length > 12) s.trail.shift();
+    }
+  }
+
+  function bounceOffCovers(shot) {
+    for (var i = 0; i < arena.covers.length; i += 1) {
+      var c = arena.covers[i];
+      if (c.dead || c.broken || c.hp <= 0) continue;
+      var dx = shot.x - c.x;
+      var dy = shot.y - c.y;
+      var dist = Math.hypot(dx, dy);
+      var minDist = c.r + shot.r;
+      if (dist >= minDist || dist < 0.0001) continue;
+      var nx = dx / dist;
+      var ny = dy / dist;
+      var vn = shot.vx * nx + shot.vy * ny;
+      shot.x = c.x + nx * (minDist + 0.8);
+      shot.y = c.y + ny * (minDist + 0.8);
+      if (vn < 0) {
+        shot.vx -= 2 * vn * nx;
+        shot.vy -= 2 * vn * ny;
+        addRing(shot.x, shot.y, "140, 222, 255", 0.3);
+      }
+      return true;
+    }
+    return false;
+  }
+
+  function pickAliveCover() {
+    // 集火血量最低的掩体：演示里能稳定看到「裂纹 → 碎裂 → 残骸」的过程。
+    var best = null;
+    for (var i = 0; i < arena.covers.length; i += 1) {
+      var c = arena.covers[i];
+      if (c.dead || c.broken || c.hp <= 0) continue;
+      if (!best || c.hp < best.hp) best = c;
+    }
+    return best;
+  }
+
+  function updateSeekers(dt) {
+    for (var li = 0; li < launchers.length; li += 1) {
+      var launcher = launchers[li];
+      launcher.cd -= dt;
+      if (launcher.cd > 0) continue;
+      var target = pickAliveCover();
+      if (!target) {
+        launcher.cd = 0.6;
+        continue;
+      }
+      launcher.cd = launcher.interval;
+      var from = launcher.fighter;
+      var dx = target.x - from.x;
+      var dy = target.y - from.y;
+      var dist = Math.hypot(dx, dy) || 1;
+      var speed = 720;
+      seekers.push({
+        x: from.x, y: from.y,
+        vx: (dx / dist) * speed, vy: (dy / dist) * speed,
+        r: 5, life: 2.4, trail: [],
+        rgb: launcher.rgb
+      });
+      addRing(from.x, from.y, launcher.rgb, 0.22);
+    }
+
+    for (var i = seekers.length - 1; i >= 0; i -= 1) {
+      var s = seekers[i];
+      s.life -= dt;
+      s.trail.push({ x: s.x, y: s.y });
+      if (s.trail.length > 10) s.trail.shift();
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+
+      var hit = arena.hitPanel(s.x, s.y, s.r);
+      if (hit) {
+        addRing(s.x, s.y, hit.broken ? "255, 200, 140" : "150, 230, 255", 0.36);
+        addBurst(s.x, s.y, "160, 232, 255", 5);
+        seekers.splice(i, 1);
+        continue;
+      }
+      if (s.life <= 0 || Math.abs(s.x) > 660 || Math.abs(s.y) > 420) seekers.splice(i, 1);
+    }
+  }
+
+  function updateFx(dt) {
+    for (var i = fx.length - 1; i >= 0; i -= 1) {
+      var p = fx[i];
+      p.life -= dt;
+      if (p.life <= 0) {
+        fx[i] = fx[fx.length - 1];
+        fx.pop();
+        continue;
+      }
+      if (p.kind === "ring") {
+        p.r += 240 * dt;
+      } else {
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vx *= 0.94;
+        p.vy *= 0.94;
+      }
+    }
+  }
+
+  /* ───────────────── 渲染 ───────────────── */
+
+  var DUST = [];
+  for (var dustIndex = 0; dustIndex < 42; dustIndex += 1) {
+    DUST.push({
+      x: (dustIndex * 173.7) % W,
+      y: (dustIndex * 97.3) % PLAY_H,
+      a: 0.05 + ((dustIndex * 37) % 10) / 70,
+      r: 0.7 + ((dustIndex * 13) % 5) * 0.22
+    });
+  }
+
+  function drawBackground() {
+    ctx.fillStyle = "#05070e";
+    ctx.fillRect(0, 0, W, H);
+
+    var left = ctx.createRadialGradient(W * 0.28, PLAY_H * 0.4, 20, W * 0.28, PLAY_H * 0.4, 640);
+    left.addColorStop(0, "rgba(38, 92, 140, 0.17)");
+    left.addColorStop(0.55, "rgba(26, 52, 92, 0.07)");
+    left.addColorStop(1, "rgba(5, 7, 14, 0)");
+    ctx.fillStyle = left;
+    ctx.fillRect(0, 0, W, H);
+
+    var right = ctx.createRadialGradient(W * 0.76, PLAY_H * 0.56, 20, W * 0.76, PLAY_H * 0.56, 600);
+    right.addColorStop(0, "rgba(112, 48, 124, 0.13)");
+    right.addColorStop(0.6, "rgba(60, 26, 74, 0.05)");
+    right.addColorStop(1, "rgba(5, 7, 14, 0)");
+    ctx.fillStyle = right;
+    ctx.fillRect(0, 0, W, H);
+
+    for (var i = 0; i < DUST.length; i += 1) {
+      var d = DUST[i];
+      ctx.fillStyle = "rgba(170, 215, 255, " + d.a.toFixed(3) + ")";
+      ctx.fillRect(d.x, d.y, d.r, d.r);
+    }
+  }
+
+  function drawFighter(f, t) {
+    var bob = Math.sin(t * 2.1 + f.phase) * 3.5;
+    var x = f.x;
+    var y = f.y + bob;
+    var r = f.r;
+
+    ctx.save();
+    // 外层光晕
+    var halo = ctx.createRadialGradient(x, y, r * 0.2, x, y, r * 4);
+    halo.addColorStop(0, "rgba(" + f.rgb + ", 0.42)");
+    halo.addColorStop(0.35, "rgba(" + f.rgb + ", 0.14)");
+    halo.addColorStop(1, "rgba(" + f.rgb + ", 0)");
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(x, y, r * 4, 0, TAU);
+    ctx.fill();
+
+    // 参照球本体
+    var body = ctx.createRadialGradient(x - r * 0.32, y - r * 0.36, r * 0.12, x, y, r);
+    body.addColorStop(0, f.light);
+    body.addColorStop(0.38, f.color);
+    body.addColorStop(1, f.deep);
+    ctx.fillStyle = body;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, TAU);
+    ctx.fill();
+
+    // 高光
+    ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
+    ctx.beginPath();
+    ctx.arc(x - r * 0.34, y - r * 0.36, r * 0.24, 0, TAU);
+    ctx.fill();
+
+    // 外环
+    ctx.strokeStyle = "rgba(" + f.rgb + ", 0.9)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(x, y, r + 3.5, 0, TAU);
+    ctx.stroke();
+
+    // 环绕光点
+    for (var o = 0; o < 3; o += 1) {
+      var oa = t * (0.9 + o * 0.22) + f.phase + (o / 3) * TAU;
+      var orbX = x + Math.cos(oa) * (r + 13);
+      var orbY = y + Math.sin(oa) * (r + 13);
+      ctx.fillStyle = "rgba(" + f.rgb + ", 0.85)";
+      ctx.beginPath();
+      ctx.arc(orbX, orbY, 2.2, 0, TAU);
+      ctx.fill();
+    }
+
+    // 标签
+    ctx.font = '600 15px "Microsoft YaHei", "PingFang SC", sans-serif';
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    ctx.fillStyle = "rgba(" + f.rgb + ", 0.92)";
+    ctx.fillText(f.tag, x, y + r + 16);
+    ctx.restore();
+  }
+
+  function drawShots() {
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    for (var i = 0; i < shots.length; i += 1) {
+      var s = shots[i];
+      // 拖尾
+      for (var k = 1; k < s.trail.length; k += 1) {
+        var a = s.trail[k - 1];
+        var b = s.trail[k];
+        var ratio = k / s.trail.length;
+        ctx.strokeStyle = "rgba(" + s.rgb + ", " + (0.26 * ratio).toFixed(3) + ")";
+        ctx.lineWidth = s.r * 0.9 * ratio;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+      }
+      // 头部光晕
+      var glow = ctx.createRadialGradient(s.x, s.y, 1, s.x, s.y, s.r * 4);
+      glow.addColorStop(0, "rgba(" + s.core + ", 0.9)");
+      glow.addColorStop(0.35, "rgba(" + s.rgb + ", 0.45)");
+      glow.addColorStop(1, "rgba(" + s.rgb + ", 0)");
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.r * 4, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = "rgba(" + s.core + ", 1)";
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.r * 0.52, 0, TAU);
+      ctx.fill();
+    }
+
+    // 追击弹
+    for (var q = 0; q < seekers.length; q += 1) {
+      var seeker = seekers[q];
+      var seekerRgb = seeker.rgb || "150, 235, 255";
+      for (var t2 = 1; t2 < seeker.trail.length; t2 += 1) {
+        var p0 = seeker.trail[t2 - 1];
+        var p1 = seeker.trail[t2];
+        var r2 = t2 / seeker.trail.length;
+        ctx.strokeStyle = "rgba(" + seekerRgb + ", " + (0.5 * r2).toFixed(3) + ")";
+        ctx.lineWidth = 4 * r2;
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        ctx.lineTo(p1.x, p1.y);
+        ctx.stroke();
+      }
+      ctx.fillStyle = "rgba(236, 255, 255, 0.95)";
+      ctx.beginPath();
+      ctx.arc(seeker.x, seeker.y, 3.2, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = "rgba(" + seekerRgb + ", 0.35)";
+      ctx.beginPath();
+      ctx.arc(seeker.x, seeker.y, 9, 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawFx() {
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    for (var i = 0; i < fx.length; i += 1) {
+      var p = fx[i];
+      var ratio = Math.max(0, p.life / p.maxLife);
+      if (p.kind === "ring") {
+        ctx.strokeStyle = "rgba(" + p.rgb + ", " + (0.55 * ratio).toFixed(3) + ")";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, TAU);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = "rgba(" + p.rgb + ", " + (0.8 * ratio).toFixed(3) + ")";
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size * (0.4 + ratio * 0.6), 0, TAU);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawVignette() {
+    var vg = ctx.createRadialGradient(W / 2, PLAY_H / 2, 220, W / 2, PLAY_H / 2, 760);
+    vg.addColorStop(0, "rgba(0, 0, 0, 0)");
+    vg.addColorStop(0.7, "rgba(2, 4, 9, 0.16)");
+    vg.addColorStop(1, "rgba(2, 4, 9, 0.66)");
+    ctx.fillStyle = vg;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  function render(t) {
+    drawBackground();
+
+    ctx.save();
+    ctx.translate(camX, camY);
+    ctx.scale(camScale, camScale);
+
+    arena.drawBack(ctx, t);        // 地面层：地形 / 危险区 / 掩体阴影
+    for (var f = 0; f < fighters.length; f += 1) drawFighter(fighters[f], t);
+    drawShots();
+    arena.drawFront(ctx, t);       // 前景层：反射墙本体 / 掩体高光 / 碎裂残骸
+    drawFx();
+
+    ctx.restore();
+
+    drawVignette();
+  }
+
+  /* ───────────────── HUD ───────────────── */
+
+  function countCovers() {
+    var alive = 0;
+    var breaking = 0;
+    var dead = 0;
+    for (var i = 0; i < arena.covers.length; i += 1) {
+      var c = arena.covers[i];
+      if (c.dead) dead += 1;
+      else if (c.broken) breaking += 1;
+      else alive += 1;
+    }
+    return { alive: alive, breaking: breaking, dead: dead };
+  }
+
+  function updateHud() {
+    var cov = countCovers();
+    var lava = 0;
+    var voidHazards = 0;
+    for (var i = 0; i < arena.hazards.length; i += 1) {
+      if (arena.hazards[i].type === "lava") lava += 1;
+      else voidHazards += 1;
+    }
+    statsEl.innerHTML =
+      "反射墙 <b>" + arena.walls.length + "</b> 面 · " +
+      "可摧毁掩体 <b>" + arena.covers.length + "</b> 个（存活 " + cov.alive + " / 碎裂中 " + cov.breaking + " / 已摧毁 " + cov.dead + "） · " +
+      "危险区 <b>" + arena.hazards.length + "</b> 个（lava " + lava + " · dps 6 ／ void " + voidHazards + " · dps 5 + 减速） · " +
+      "弹道 " + shots.length + " · 追击弹 " + seekers.length + " · " +
+      "粒子 <b>" + arena.getParticleCount() + "</b>/120 · " +
+      "世界 " + arena.world.w + "×" + arena.world.h + " · seed " + arena.seed;
+    updateStatsGlow(cov);
+  }
+
+  function updateStatsGlow(cov) {
+    // 有掩体正在碎裂时给状态行一点暖色光晕（不改变布局）。
+    statsEl.dataset.breaking = cov.breaking > 0 ? "1" : "0";
+    statsEl.style.textShadow = cov.breaking > 0 ? "0 0 12px rgba(255, 190, 100, 0.28)" : "";
+  }
+
+  function renderChecks(audit) {
+    var passed = 0;
+    for (var i = 0; i < checks.length; i += 1) if (checks[i].ok) passed += 1;
+    var allOk = passed === checks.length;
+
+    var html = '<span class="summary ' + (allOk ? "ok" : "bad") + '">' +
+      (allOk ? "SELF-TEST OK" : "SELF-TEST FAIL") + " · " + passed + "/" + checks.length + "</span>";
+    for (var c = 0; c < checks.length; c += 1) {
+      var item = checks[c];
+      html += '<span class="chip ' + (item.ok ? "ok" : "bad") + '" title="' + item.detail.replace(/"/g, "&quot;") + '">' +
+        (item.ok ? "✓ " : "✗ ") + item.name + "</span>";
+    }
+    html += '<span class="metric">ctx 调用 ' + audit.saves + " 次 save/restore</span>";
+    checksEl.innerHTML = html;
+    return allOk;
+  }
+
+  /* ───────────────── 自检执行（预演之后） ───────────────── */
+
+  var preSimError = null;
+  var auditResult = { ok: false, saves: 0, exception: null, detail: "" };
+
+  try {
+    // 先跑 3.5s 预演，让截图里就有飞行弹道、掩体损伤/碎裂与危险区粒子。
+    for (var warm = 0; warm < 210; warm += 1) step(1 / 60);
+  } catch (err) {
+    preSimError = err && err.message ? err.message : String(err);
+    runtimeErrors.push("预演异常: " + preSimError);
+  }
+
+  // 展示用收尾：在首帧前对靠近画面中心的掩体补上一轮命中，
+  // 保证截图里同时出现「碎裂动画 + 飞散残骸 + 已摧毁计数」。
+  try {
+    var demoCover = null;
+    for (var dc = 0; dc < arena.covers.length; dc += 1) {
+      var candidate = arena.covers[dc];
+      if (candidate.dead || candidate.broken || candidate.hp <= 0) continue;
+      if (!demoCover || Math.hypot(candidate.x, candidate.y) < Math.hypot(demoCover.x, demoCover.y)) demoCover = candidate;
+    }
+    if (demoCover) {
+      for (var demoHit = 0; demoHit < 3; demoHit += 1) arena.hitPanel(demoCover.x, demoCover.y, demoCover.r);
+      addBurst(demoCover.x, demoCover.y, "186, 236, 255", 10);
+      for (var settle = 0; settle < 6; settle += 1) step(1 / 60);
+    }
+  } catch (err) {
+    runtimeErrors.push("展示预演异常: " + (err && err.message ? err.message : String(err)));
+  }
+
+  var auditRaw = auditCtxLeak();
+  auditResult.ok = auditRaw.ok;
+  auditResult.saves = auditRaw.saves || 0;
+  auditResult.detail = auditRaw.detail;
+  if (!auditRaw.ok) runtimeErrors.push("ctx 审计: " + auditRaw.detail);
+
+  runCheck("布局计数", checkLayoutCounts);
+  runCheck("seed 可复现", checkDeterminism);
+  runCheck("ctx 状态无泄漏", function () { return { ok: auditResult.ok, detail: auditResult.detail }; });
+  runCheck("竖直墙法线反转", checkVerticalReflect);
+  runCheck("水平墙法线反转", checkHorizontalReflect);
+  runCheck("背向不反弹", checkAwayShot);
+  runCheck("高速扫掠", checkTunneling);
+  runCheck("hazardAt 契约", checkHazard);
+  runCheck("掩体三击碎裂", checkCoverDestruction);
+  runCheck("粒子 ≤ 120", checkParticleBudget);
+  runCheck("防御性输入", checkDefensiveInputs);
+  runCheck("运行时无异常", function () { return checkNoRuntimeError(auditResult); });
+
+  var allPassed = renderChecks(auditResult);
+  updateHud();
+
+  var summary = {
+    ok: allPassed,
+    checks: checks,
+    maxParticles: maxParticles,
+    layout: {
+      walls: arena.walls.length,
+      covers: arena.covers.length,
+      hazards: arena.hazards.length,
+      seed: arena.seed,
+      world: arena.world
+    },
+    audit: auditResult
+  };
+  window.__BALL_ARENA_ARENA_TEST__ = summary;
+  statusEl.textContent = (allPassed ? "SELFTEST=OK" : "SELFTEST=FAIL") +
+    " checks=" + checks.map(function (c) { return (c.ok ? "1" : "0") + c.name; }).join(",") +
+    " walls=" + arena.walls.length +
+    " covers=" + arena.covers.length +
+    " hazards=" + arena.hazards.length +
+    " maxParticles=" + maxParticles;
+  document.body.setAttribute("data-selftest", allPassed ? "ok" : "fail");
+  document.title = (allPassed ? "OK" : "FAIL") + " · 可互动竞技场测试 · BALL ARENA";
+
+  /* ───────────────── 主循环 ───────────────── */
+
+  render(simT);
+
+  var lastTime = performance.now();
+  function frame(now) {
+    var dt = (now - lastTime) / 1000;
+    lastTime = now;
+    if (!isFinite(dt) || dt <= 0) dt = 1 / 60;
+    dt = Math.min(dt, 0.05);
+    try {
+      step(dt);
+      render(simT);
+      updateHud();
+    } catch (err) {
+      runtimeErrors.push(err && err.message ? err.message : String(err));
+      statsEl.textContent = "运行时异常: " + (err && err.message ? err.message : err);
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

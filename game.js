@@ -685,6 +685,8 @@
     impactFrameRgb: "255, 255, 255",
     sigFx: [],
     residues: [],
+    ultClash: null,
+    lastUltimate: null,
     ubw: null,
     memoSprite: null,
     cyreneCosmos: null,
@@ -795,6 +797,9 @@
 
   let red = null;
   let blue = null;
+  let weatherFx = null;
+  let arenaWorld = null;
+
   let redAllies = [];
   let blueAllies = [];
   let summons = [];
@@ -964,17 +969,19 @@
     if (S.acheron && S.acheron.active) {
       return { x: S.acheron.cameraX, y: S.acheron.cameraY };
     }
-    if (S.mode === "horde" && red) {
+    if (S.mode === "horde" && red && !red.dead) {
       return { x: red.x, y: red.y };
     }
     if (!red || !blue) {
       return { x: view.pf.x + view.pf.w / 2, y: view.pf.y + view.pf.h / 2 };
     }
-    if (camera.mode === "red") return { x: red.x, y: red.y };
-    if (camera.mode === "blue") return { x: blue.x, y: blue.y };
+    // A locked camera must never chase a corpse — fall through to the living
+    // group when the followed fighter is dead.
+    if (camera.mode === "red" && !red.dead) return { x: red.x, y: red.y };
+    if (camera.mode === "blue" && !blue.dead) return { x: blue.x, y: blue.y };
     const points = [...allFighters(), ...summons].filter((unit) => unit && !unit.dead);
     if (!points.length) {
-      return { x: red.x, y: red.y };
+      return { x: view.pf.x + view.pf.w / 2, y: view.pf.y + view.pf.h / 2 };
     }
     let minX = Infinity;
     let maxX = -Infinity;
@@ -2069,6 +2076,7 @@
 
   function beginRound(roundNumber) {
     S.round = roundNumber;
+    setRoundWeather(roundNumber);
     S.phase = "countdown";
     S.paused = false;
     S.countdown = S.countdownMax;
@@ -2106,6 +2114,8 @@
     S.starArrows = [];
     S.sigFx = [];
     S.residues = [];
+    S.ultClash = null;
+    S.lastUltimate = null;
 
     cancelIncantation();
 
@@ -2376,11 +2386,11 @@
     if (S.hollow.active) {
       updateHollow(dt);
     } else {
-      if (S.mode !== "pve" && red && !red.dead) updateFighterAI(red, nearestEnemy(red), dt);
-      if (blue && !blue.dead) updateFighterAI(blue, nearestEnemy(blue), dt);
+      if (S.mode !== "pve" && red && !red.dead) updateFighterAI(red, aiPickTarget(red), dt);
+      if (blue && !blue.dead) updateFighterAI(blue, aiPickTarget(blue), dt);
       for (const ally of [...redAllies, ...blueAllies]) {
         if (!ally || ally.dead || S.phase !== "battle") continue;
-        updateAllyAI(ally, nearestEnemy(ally), dt);
+        updateAllyAI(ally, aiPickTarget(ally), dt);
       }
     }
     if (S.phase === "battle") separateFighters();
@@ -2716,7 +2726,6 @@
       updateEnergyHud(fighter);
     }
 
-    if (fighter.isAlly) return;
 
     // If the opponent is about to open a domain, stop spending and reserve
     // cursed energy naturally. Never teleport-fill the meter.
@@ -2762,7 +2771,8 @@
         !fighter.cast &&
         (!!fighter.char.domain || fighter.stunTimer <= 0);
       if (canCast) fighter.ultDelay = Math.max(0, fighter.ultDelay - dt);
-      const target = fighter === red ? blue : red;
+      // Allies must target the enemy team, not "the other primary".
+      const target = fighter.isAlly ? nearestEnemy(fighter) : fighter === red ? blue : red;
       if (canCast && fighter.ultDelay <= 0) {
         if (S.phase === "battle" && target && !target.dead && !fighter.dead) {
           // P0: hold the ultimate until it is worth spending instead of
@@ -2992,6 +3002,8 @@
     if (!target || target.dead) return true;
     const foeHp = target.hp / Math.max(1, target.maxHp);
     const myHp = fighter.hp / Math.max(1, fighter.maxHp);
+    // Do not triple-stack ultimates: a teammate already committed recently.
+    if (foeHp > 0.5 && S.elapsed - teamLastUltimate(fighter.team) < 1.1) return false;
     // Finisher, or losing badly enough that the swing is worth it.
     if (foeHp < 0.6) return true;
     if (myHp < 0.4) return true;
@@ -2999,8 +3011,67 @@
     return (fighter.fullMeterTime || 0) > 5;
   }
 
+  /* ------------------------------------------------------------------
+     AI target selection — focus fire instead of always hitting the closest.
+     ------------------------------------------------------------------ */
+  function aiPickTarget(fighter) {
+    const enemies = enemyUnitsOf(fighter.team).filter((unit) => unit && !unit.dead);
+    if (!enemies.length) return null;
+    if (enemies.length === 1) return enemies[0];
+    const scale = view.scale;
+    let best = null;
+    let bestScore = -Infinity;
+    for (const unit of enemies) {
+      const dist = Math.hypot(unit.x - fighter.x, unit.y - fighter.y);
+      const hp = unit.hp / Math.max(1, unit.maxHp);
+      // Wounded and nearby targets are worth the detour.
+      let score = (1 - hp) * 1.7 - dist / (900 * scale);
+      if (unit.isSummon) score -= 0.3;
+      if ((unit.shield || 0) > 0) score -= 0.12;
+      if (score > bestScore) {
+        bestScore = score;
+        best = unit;
+      }
+    }
+    return best || enemies[0];
+  }
+
+  /* Step out of lava / void instead of standing in it. */
+  function aiHazardPush(fighter) {
+    if (!arenaWorld || !arenaWorld.hazards || !arenaWorld.hazards.length) return null;
+    let worst = null;
+    for (const hazard of arenaWorld.hazards) {
+      if (!hazard || hazard.dead) continue;
+      const dist = Math.hypot(fighter.x - hazard.x, fighter.y - hazard.y);
+      if (dist < hazard.r + 26 * view.scale) {
+        if (!worst || dist < worst.dist) worst = { hazard, dist };
+      }
+    }
+    if (!worst) return null;
+    const dx = fighter.x - worst.hazard.x;
+    const dy = fighter.y - worst.hazard.y;
+    const len = Math.hypot(dx, dy) || 1;
+    return { x: dx / len, y: dy / len };
+  }
+
+  function teamLastUltimate(team) {    const map = S.lastUltimateByTeam || (S.lastUltimateByTeam = { red: -99, blue: -99 });
+    return map[team] ?? -99;
+  }
+
+  function markTeamUltimate(team) {
+    const map = S.lastUltimateByTeam || (S.lastUltimateByTeam = { red: -99, blue: -99 });
+    map[team] = S.elapsed;
+  }
+
   function updateFighterAI(me, target, dt) {
     if (!me || !target || me.dead || target.dead || S.phase !== "battle") return;
+
+    // Get out of a hazard before anything else.
+    const hazardPush = aiHazardPush(me);
+    if (hazardPush && me.action !== "attack") {
+      moveFighter(me, hazardPush.x, hazardPush.y, dt, 1.15, 9.5);
+      return;
+    }
 
     if (isVoidLocked(me)) {
       const damping = Math.exp(-6 * dt);
@@ -3340,6 +3411,14 @@
     if (me.cast) return;
     me.cooldown = Math.max(0, (me.cooldown || 0) - dt);
     me.strafeTimer = (me.strafeTimer || 0) - dt;
+    // Allies also refuse to stand in lava.
+    if (!me.stunTimer || me.stunTimer <= 0) {
+      const hazardPush = aiHazardPush(me);
+      if (hazardPush) {
+        moveFighter(me, hazardPush.x, hazardPush.y, dt, 1.12, 9);
+        return;
+      }
+    }
     if (me.strafeTimer <= 0) {
       me.strafe = (me.strafe || 1) * -1;
       me.strafeTimer = rand(1.1, 2.2);
@@ -4737,12 +4816,239 @@
     gainMeter(attacker, character.meter.gain == null ? 1 : character.meter.gain);
   }
 
+  /* ------------------------------------------------------------------
+     Ultimate clash — both sides committing an ultimate within a heartbeat
+     becomes a short standoff instead of two separate flashes.
+     ------------------------------------------------------------------ */
+
+  function noteUltimateCast(fighter) {
+    if (!fighter) return;
+    const now = S.elapsed;
+    const previous = S.lastUltimate;
+    S.lastUltimate = { team: fighter.team, at: now, fighter };
+    if (!previous || previous.team === fighter.team) return;
+    if (now - previous.at > 0.55) return;
+    if (S.ultClash) return;
+    if (!previous.fighter || previous.fighter.dead || previous.fighter.team === fighter.team) return;
+    startUltimateClash(previous.fighter, fighter);
+  }
+
+  function startUltimateClash(a, b) {
+    S.ultClash = { a, b, timer: 1.6, max: 1.6, resolved: false, winner: null };
+    S.slowmo = Math.max(S.slowmo, 0.55);
+    S.slowmoScale = 0.34;
+    S.hitStop = Math.max(S.hitStop, 0.14);
+    S.hitStopPeak = Math.max(S.hitStopPeak, S.hitStop);
+    S.darkPulse = Math.max(S.darkPulse, 0.5);
+    triggerImpactFrame("255, 240, 220", 1);
+    showCallout("终结对撞", "ULTIMATE CLASH", true);
+    bus.emit("ability:cast", { ability: "ultimate.clash", caster: a, target: b });
+  }
+
+  function updateUltimateClash(dt) {
+    const clash = S.ultClash;
+    if (!clash) return;
+    clash.timer -= dt;
+    const a = clash.a;
+    const b = clash.b;
+    if (!a || !b || (a.dead && b.dead)) {
+      S.ultClash = null;
+      return;
+    }
+    if (!clash.resolved && clash.timer > 0 && a && b && !a.dead && !b.dead) {
+      const mx = (a.x + b.x) / 2;
+      const my = (a.y + b.y) / 2;
+      if (rng.next() < 0.5) {
+        spawnLightning(
+          mx + rand(-46, 46) * view.scale,
+          my + rand(-46, 46) * view.scale,
+          mx + rand(-46, 46) * view.scale,
+          my + rand(-46, 46) * view.scale,
+          rng.next() < 0.5 ? "#ffffff" : a.palette.hot,
+          0.16,
+          6,
+        );
+        S.shake = Math.max(S.shake, 5);
+      }
+    }
+    if (!clash.resolved && clash.timer <= 0) {
+      clash.resolved = true;
+      resolveUltimateClash(clash);
+    }
+    if (clash.timer < -1.1) S.ultClash = null;
+  }
+
+  function resolveUltimateClash(clash) {
+    const a = clash.a;
+    const b = clash.b;
+    if (!a || !b) return;
+    const score = (fighter) => {
+      if (!fighter || fighter.dead) return -1;
+      const hp = fighter.hp / Math.max(1, fighter.maxHp);
+      const shield = (fighter.shield || 0) / Math.max(1, fighter.maxHp);
+      return hp * 0.62 + shield * 0.18 + (fighter.meterReady ? 0.12 : 0) + rng.next() * 0.16;
+    };
+    const winner = score(a) >= score(b) ? a : b;
+    const loser = winner === a ? b : a;
+    clash.winner = winner;
+    const mx = (a.x + b.x) / 2;
+    const my = (a.y + b.y) / 2;
+
+    triggerImpactFrame(winner.palette.rgb, 1);
+    triggerImpactLines(winner.palette.rgb, 1.6);
+    S.screenFlash = Math.max(S.screenFlash, 0.5);
+    S.screenFlashRgb = winner.palette.rgb;
+    S.shake = Math.max(S.shake, 24);
+    spawnRing(mx, my, 10 * view.scale, 420 * view.scale, 0.8, winner.palette.rgb, 3.4);
+    spawnRing(mx, my, 6 * view.scale, 240 * view.scale, 0.55, "255, 255, 255", 2.4);
+    pushSignatureFx({
+      kind: "starburst",
+      x: mx,
+      y: my,
+      radius: 280 * view.scale,
+      width: 10 * view.scale,
+      rays: 20,
+      rgb: winner.palette.rgb,
+      maxLife: 0.5,
+    });
+
+    if (!loser.dead) {
+      const angle = Math.atan2(loser.y - my, loser.x - mx);
+      loser.stunTimer = Math.max(loser.stunTimer || 0, 0.7);
+      loser.stunStyle = "shock";
+      damageFighter(loser, 18, angle, "chain", winner);
+    }
+    if (!winner.dead) grantShield(winner, 22, 4);
+    showSkillToast(winner.char, "对撞胜利", "终结");
+  }
+
+  function drawUltimateClash(t) {
+    const clash = S.ultClash;
+    if (!clash || !clash.a || !clash.b) return;
+    const a = clash.a;
+    const b = clash.b;
+    if (a.dead || b.dead) return;
+    const mx = (a.x + b.x) / 2;
+    const my = (a.y + b.y) / 2;
+    const progress = 1 - Math.max(0, clash.timer) / clash.max;
+    const power = clash.resolved ? 1.25 : 0.35 + progress * 0.75;
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    ctx.lineCap = "round";
+    for (const from of [a, b]) {
+      const pal = from.palette;
+      const grad = ctx.createLinearGradient(from.x, from.y, mx, my);
+      grad.addColorStop(0, `rgba(${pal.rgb}, 0)`);
+      grad.addColorStop(1, `rgba(${pal.rgb}, ${0.7 * Math.min(1, power)})`);
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = (5 + 11 * Math.min(1, power)) * view.scale;
+      ctx.beginPath();
+      ctx.moveTo(from.x, from.y);
+      ctx.lineTo(mx, my);
+      ctx.stroke();
+    }
+    const coreR = (36 + 62 * Math.min(1.3, power)) * view.scale;
+    const core = ctx.createRadialGradient(mx, my, 0, mx, my, coreR);
+    core.addColorStop(0, "rgba(255, 255, 255, 0.95)");
+    core.addColorStop(0.42, `rgba(255, 232, 200, ${0.55 * Math.min(1, power)})`);
+    core.addColorStop(1, "rgba(255, 180, 120, 0)");
+    ctx.fillStyle = core;
+    ctx.beginPath();
+    ctx.arc(mx, my, coreR, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawDomainTugBar() {
+    const clash = S.domainClash;
+    if (!clash || !S.domain || !S.domain2) return;
+    const barW = Math.min(view.w * 0.44, 420);
+    const barH = 7;
+    const x = (view.w - barW) / 2;
+    const y = view.h * 0.09;
+    const mid = x + barW / 2;
+    const push = clamp(clash.push || 0, -1, 1);
+    ctx.save();
+    ctx.fillStyle = "rgba(6, 10, 20, 0.74)";
+    roundRectPath(ctx, x - 3, y - 3, barW + 6, barH + 6, 6);
+    ctx.fill();
+    ctx.fillStyle = `rgba(${S.domain2.palette.rgb}, 0.62)`;
+    ctx.fillRect(x, y, barW / 2, barH);
+    ctx.fillStyle = `rgba(${S.domain.palette.rgb}, 0.62)`;
+    ctx.fillRect(mid, y, barW / 2, barH);
+    const markerX = mid + (barW / 2) * push;
+    ctx.fillStyle = "rgba(255, 255, 255, 0.94)";
+    ctx.fillRect(markerX - 1.5, y - 4, 3, barH + 8);
+    ctx.restore();
+  }
+
+  /* ------------------------------------------------------------------
+     Domain tug of war — overlapping domains fight for ground instead of
+     simply coexisting. The losing domain shatters.
+     ------------------------------------------------------------------ */
+
+  function bumpDomainClash(domain, amount) {
+    const clash = S.domainClash;
+    const primary = S.domain;
+    if (!clash || !primary || !domain) return;
+    if (domain !== S.domain && domain !== S.domain2) return;
+    const sign = primary.owner === domain.owner ? 1 : -1;
+    clash.push = clamp((clash.push || 0) + sign * amount, -1.3, 1.3);
+  }
+
+  function resolveDomainClash() {
+    const clash = S.domainClash;
+    if (!clash || !S.domain || !S.domain2) return;
+    const push = clash.push || 0;
+    if (Math.abs(push) < 1) return;
+    const winner = push > 0 ? S.domain : S.domain2;
+    const loser = push > 0 ? S.domain2 : S.domain;
+    const owner = loser.owner === "red" ? red : blue;
+    const winnerOwner = winner.owner === "red" ? red : blue;
+    const cx = camera.x;
+    const cy = camera.y;
+
+    if (S.domain === loser) S.domain = null;
+    else S.domain2 = null;
+    if (!S.domain && S.domain2) {
+      S.domain = S.domain2;
+      S.domain2 = null;
+    }
+    S.domainClash = null;
+
+    triggerImpactFrame(winner.palette.rgb, 1);
+    triggerImpactLines(winner.palette.rgb, 1.5);
+    S.screenFlash = Math.max(S.screenFlash, 0.42);
+    S.screenFlashRgb = winner.palette.rgb;
+    S.shake = Math.max(S.shake, 22);
+    S.hitStop = Math.max(S.hitStop, 0.1);
+    S.hitStopPeak = Math.max(S.hitStopPeak, S.hitStop);
+    spawnRing(cx, cy, 20, Math.max(view.w, view.h) * 0.55, 0.9, winner.palette.rgb, 3.2);
+    pushSignatureFx({
+      kind: "starburst",
+      x: cx,
+      y: cy,
+      radius: Math.max(view.w, view.h) * 0.32,
+      width: 9 * view.scale,
+      rays: 18,
+      rgb: winner.palette.rgb,
+      maxLife: 0.55,
+    });
+    if (owner && !owner.dead) {
+      damageFighter(owner, 26, 0, "domain", winnerOwner);
+      owner.stunTimer = Math.max(owner.stunTimer || 0, 0.5);
+    }
+    if (winnerOwner) showSkillToast(winnerOwner.char, "领域压制", "领域");
+    refreshStatus();
+  }
+
   function castUltimate(attacker, target, mode) {
     if (!attacker || !target || attacker.dead || target.dead || S.phase !== "battle") return;
-    if (attacker.isAlly) return;
     if (S.hollow.active || isVoidLocked(attacker)) return;
     if (!attacker.meterReady) return;
     const character = attacker.char;
+    noteUltimateCast(attacker);
+    markTeamUltimate(attacker.team);
     // "ultimate" forces the damaging ultimate even when the character also owns
     // a domain; "domain" forces the domain. Undefined keeps the AI behaviour.
     const wantsDomain = !!character.domain && mode !== "ultimate";
@@ -4891,7 +5197,7 @@
       S.domain = d;
     } else if (!S.domain2 && S.domain.owner !== attacker.team) {
       S.domain2 = d;
-      S.domainClash = { timer: 2.4, max: 2.4 };
+      S.domainClash = { timer: 2.4, max: 2.4, push: 0 };
     } else {
       S.pendingDomainClash = null;
       return;
@@ -5027,6 +5333,7 @@
       S.domain2 = null;
     }
     if (!S.domain && !S.domain2) S.domainClash = null;
+    else if (S.domainClash) resolveDomainClash();
   }
 
   function getVoidLockedFighter() {
@@ -6357,6 +6664,10 @@
 
   function castDomainTick(domain, owner, target) {
     const angle = Math.atan2(target.y - owner.y, target.x - owner.x);
+    if (S.domainClash) {
+      // Faster domains push harder per second, so the tug tracks real pressure.
+      bumpDomainClash(domain, (domain.interval || 0.3) < 0.25 ? 0.022 : 0.045);
+    }
     if (domain.type === "ubw") {
       // 无限剑制 — a projected sword drops out of the burning sky onto the target.
       const scale = view.scale;
@@ -7563,6 +7874,28 @@
         }
         shot.x += shot.vx * dt;
         shot.y += shot.vy * dt;
+
+        // Arena terrain: reflective walls bounce the shot, covers absorb it.
+        if (arenaWorld && alive) {
+          try {
+            if (arenaWorld.reflect(shot)) {
+              shot.angle = Math.atan2(shot.vy, shot.vx);
+              if (shot.reflectCount === undefined) shot.reflectCount = 0;
+              shot.reflectCount += 1;
+              if (shot.reflectCount > 4) {
+                shot.life = 0;
+                alive = false;
+              }
+            }
+            if (alive && arenaWorld.hitPanel(shot.x, shot.y, shot.r || 8)) {
+              spawnBurst(shot.x, shot.y, { light: "#ffffff", hot: "#9fe8ff", color: "#5fc8ff", rgb: "159, 232, 255" }, 8, 160);
+              shot.life = 0;
+              alive = false;
+            }
+          } catch (error) {
+            arenaWorld = null;
+          }
+        }
       }
 
       if (alive && shot.pierce && !shot.fusionPart) {
@@ -8729,6 +9062,8 @@
     S.starArrows = [];
     S.sigFx = [];
     S.residues = [];
+    S.ultClash = null;
+    S.lastUltimate = null;
   }
 
   function clearHordeOverlays() {
@@ -9812,6 +10147,8 @@
     S.starArrows = [];
     S.sigFx = [];
     S.residues = [];
+    S.ultClash = null;
+    S.lastUltimate = null;
 
     if (UI.blackFlash) {
       window.clearTimeout(blackFlashTimer);
@@ -12826,6 +13163,29 @@
     }
     updateSignatureFx(dt);
     updateResidues(dt);
+    updateUltimateClash(dt);
+
+    // Optional modules: weather is cosmetic, the arena is gameplay.
+    if (arenaWorld) {
+      try { arenaWorld.update(dt, S.time); } catch (error) { arenaWorld = null; }
+    }
+    if (weatherFx) {
+      try { weatherFx.update(dt); } catch (error) { weatherFx = null; }
+    }
+    if (arenaWorld && S.phase === "battle") {
+      for (const unit of allFighters()) {
+        if (!unit || unit.dead) continue;
+        let hazard = null;
+        try { hazard = arenaWorld.hazardAt(unit.x, unit.y); } catch (error) { hazard = null; }
+        if (!hazard) { unit.hazardAccum = 0; continue; }
+        unit.hazardAccum = (unit.hazardAccum || 0) + hazard.dps * dt;
+        if (hazard.slow) unit.slowTimer = Math.max(unit.slowTimer || 0, 0.25);
+        if (unit.hazardAccum >= 4) {
+          unit.hazardAccum = 0;
+          damageFighter(unit, 4, 0, "chain", null, { light: true });
+        }
+      }
+    }
     updateMemoSprite(dt);
     updateStarArrows(dt);
   }
@@ -15016,11 +15376,13 @@
     drawMotes(t);
 
     ctx.save();
-    const shakeX = S.shake > 0.1 && !S.paused ? rand(-S.shake, S.shake) * 0.55 : 0;
-    const shakeY = S.shake > 0.1 && !S.paused ? rand(-S.shake, S.shake) * 0.4 : 0;
+    // Screen shake is deliberately gentle: it should accent a hit, not blur it.
+    const shakeAmount = Math.min(S.shake || 0, 20);
+    const shakeX = shakeAmount > 0.1 && !S.paused ? rand(-shakeAmount, shakeAmount) * 0.32 : 0;
+    const shakeY = shakeAmount > 0.1 && !S.paused ? rand(-shakeAmount, shakeAmount) * 0.24 : 0;
     // Directional kick: the camera is shoved along the hit vector, not just jittered.
-    const kickX = S.shakeDirStrength * S.shakeDirX;
-    const kickY = S.shakeDirStrength * S.shakeDirY;
+    const kickX = S.shakeDirStrength * S.shakeDirX * 0.7;
+    const kickY = S.shakeDirStrength * S.shakeDirY * 0.7;
     ctx.translate(view.w / 2 + shakeX + kickX, view.h / 2 + shakeY + kickY);
     const cineZoom = S.cine ? clamp(S.cine.zoom || 1, 0.55, 2.4) : 1;
     if (Math.abs(cineZoom - 1) > 0.001) ctx.scale(cineZoom, cineZoom);
@@ -15039,6 +15401,7 @@
       drawBolts();
       drawRings();
       drawParticles();
+      if (arenaWorld) arenaWorld.drawFront(ctx, t);
       drawFloaters();
     } else {
       drawMirrors(t);
@@ -15051,6 +15414,7 @@
       for (const unit of summons) {
         if (unit && !unit.dead) drawShadow(unit);
       }
+      if (arenaWorld) arenaWorld.drawBack(ctx, t);
       drawResidues(t);
       drawEchoes();
       if (red) drawTrail(red);
@@ -15090,8 +15454,10 @@
       drawSlashes();
       drawBolts();
       drawSignatureFx(t);
+      drawUltimateClash(t);
       drawRings();
       drawParticles();
+      if (arenaWorld) arenaWorld.drawFront(ctx, t);
       drawMemoSprite(t);
       drawStarArrows();
       drawFloaters();
@@ -15100,9 +15466,18 @@
     }
     ctx.restore();
 
+    // Atmosphere sits above the world but below the HUD.
+    if (weatherFx) {
+      const wv = { w: view.w, h: view.h };
+      weatherFx.drawBack(ctx, wv, S.time);
+      weatherFx.drawFront(ctx, wv, S.time);
+    }
+
     if (S.acheron && S.acheron.active) drawAcheronCinematic(t);
     drawHollowOverlay(t);
     drawCyreneCosmos(t);
+
+    drawDomainTugBar();
 
     if (S.impactLines > 0) {
       const power = Math.min(1, S.impactLines);
@@ -15241,6 +15616,30 @@
         }
       }
     }
+  }
+
+  const WEATHER_KINDS = ["clear", "rain", "storm", "night", "sand"];
+
+  /* Optional gameplay modules — every one of them is guarded so a module that
+     fails to load (or throws) can never take the game down. */
+  function initExtras() {
+    try {
+      if (!weatherFx && window.BallArenaWeather) {
+        weatherFx = new window.BallArenaWeather({ seed: 20251213 });
+        weatherFx.setKind("clear");
+      }
+    } catch (error) { weatherFx = null; }
+    try {
+      if (!arenaWorld && window.BallArenaArena) {
+        arenaWorld = new window.BallArenaArena({ seed: 7 });
+        arenaWorld.build({ w: view.w, h: view.h });
+      }
+    } catch (error) { arenaWorld = null; }
+  }
+
+  function setRoundWeather(roundIndex) {
+    if (!weatherFx) return;
+    try { weatherFx.setKind(WEATHER_KINDS[Math.max(0, roundIndex - 1) % WEATHER_KINDS.length]); } catch (error) { /* cosmetic only */ }
   }
 
   function renderFrame(now) {
@@ -16204,6 +16603,7 @@
     populateHordeCharacters();
     if (UI.hordeCharacter) UI.hordeCharacter.value = S.horde.characterId;
     resize();
+    initExtras();
     setSpeed(1);
     syncLineupPresentation();
     renderCodexRoster();

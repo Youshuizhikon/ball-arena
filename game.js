@@ -2763,11 +2763,11 @@
       fighter.meterReady
     ) {
       const domainBlocked = !!fighter.char.domain && teamHasDomain(fighter.team);
+      // A blocked domain must not block the damaging ultimate as well.
       const canCast =
-        fighter.domainCd <= 0 &&
-        !domainBlocked &&
         !isVoidLocked(fighter) &&
         !fighter.cast &&
+        (domainBlocked || fighter.domainCd <= 0) &&
         (!!fighter.char.domain || fighter.stunTimer <= 0);
       if (canCast) fighter.ultDelay = Math.max(0, fighter.ultDelay - dt);
       // Allies must target the enemy team, not "the other primary".
@@ -2777,7 +2777,17 @@
           // P0: hold the ultimate until it is worth spending instead of
           // dumping it the instant the meter fills.
           if (aiShouldSpendUltimate(fighter, target)) {
-            const useDomain = !!fighter.char.domain && (fighter.domainCd || 0) <= 0;
+            let useDomain = !!fighter.char.domain && (fighter.domainCd || 0) <= 0 && !domainBlocked;
+            // A domain is one-per-team, so an ally must never burn the slot the
+            // player is holding a charged domain for.
+            if (useDomain && fighter.isAlly && S.mode === "pve" && red && !red.dead) {
+              const playerHoldsDomain =
+                !!red.char.domain &&
+                red.meterReady &&
+                (red.domainCd || 0) <= 0 &&
+                !teamHasDomain(red.team);
+              if (playerHoldsDomain) useDomain = false;
+            }
             castUltimate(fighter, target, useDomain ? "domain" : "ultimate");
           } else {
             fighter.ultDelay = 0.3;
@@ -5038,9 +5048,13 @@
         character.domain.castTime || 1.05,
         "领域咏唱",
         () => {
-          if (S.phase !== "battle" || attacker.dead || target.dead || teamHasDomain(attacker.team)) return;
+          // The domain is camera-centred, so a dead target must not cancel it —
+          // in 3v3 the chant target is routinely focused down mid-cast.
+          if (S.phase !== "battle" || attacker.dead) return;
+          if (teamHasDomain(attacker.team)) return;
+          const live = target && !target.dead ? target : aiPickTarget(attacker) || nearestEnemy(attacker);
           showSkillToast(character, character.domain.name, "领域");
-          castDomain(attacker, target, character.domain);
+          castDomain(attacker, live || attacker, character.domain);
         },
       );
       if (!started) {
@@ -5092,14 +5106,16 @@
 
   function finishUltimateCast(attacker, target, character) {
     S.hitStop = Math.max(S.hitStop, 0.05);
+    // Re-acquire if the chant target died while the ultimate was being spoken.
+    const live = target && !target.dead ? target : aiPickTarget(attacker) || nearestEnemy(attacker) || attacker;
     if (character.id !== "umbra") {
       showSkillToast(character, character.ultimate.name, "终结");
     }
     triggerImpactLines(attacker.palette.rgb, 0.85);
-    if (character.id === "archer") castCaladbolg(attacker, target);
-    else if (character.id === "volt") castExcalibur(attacker, target);
-    else if (character.id === "umbra") castAcheronUltimate(attacker, target);
-    else if (character.id === "cyrene") castCyreneUltimate(attacker, target);
+    if (character.id === "archer") castCaladbolg(attacker, live);
+    else if (character.id === "volt") castExcalibur(attacker, live);
+    else if (character.id === "umbra") castAcheronUltimate(attacker, live);
+    else if (character.id === "cyrene") castCyreneUltimate(attacker, live);
   }
 
   function activeDomains() {
@@ -7010,6 +7026,7 @@
         life: 1.6,
         maxLife: 1.6,
         delay: 0.12 + i * 0.055,
+        team: attacker.team,
         target: pick,
         owner: attacker,
         damage: 8,
@@ -7049,15 +7066,45 @@
       if (arrow.trail.length > 14) arrow.trail.pop();
 
       const target = arrow.target;
+      // Memory arrows curve after their mark: a static aim point misses every
+      // moving target in a team fight. If the mark dies, pick a new one.
+      let live = target && !target.dead ? target : null;
+      if (!live) {
+        const candidates = enemyUnitsOf(arrow.team || "red");
+        let bestDist = Infinity;
+        for (const unit of candidates) {
+          const d = Math.hypot(unit.x - arrow.x, unit.y - arrow.y);
+          if (d < bestDist) {
+            bestDist = d;
+            live = unit;
+          }
+        }
+        arrow.target = live;
+      }
+      if (live) {
+        const desired = Math.atan2(live.y - arrow.y, live.x - arrow.x);
+        let delta = desired - arrow.angle;
+        while (delta > Math.PI) delta -= TAU;
+        while (delta < -Math.PI) delta += TAU;
+        const turn = clamp(delta, -17 * dt, 17 * dt);
+        arrow.angle += turn;
+        arrow.vx = Math.cos(arrow.angle) * arrow.speed;
+        arrow.vy = Math.sin(arrow.angle) * arrow.speed;
+      }
+      arrow.life -= dt;
+      arrow.x += arrow.vx * dt;
+      arrow.y += arrow.vy * dt;
+      arrow.trail.unshift({ x: arrow.x, y: arrow.y });
+      if (arrow.trail.length > 14) arrow.trail.pop();
+
       const hitTarget =
-        target &&
-        !target.dead &&
-        Math.hypot(target.x - arrow.x, target.y - arrow.y) < target.r + arrow.r + 6 * scale;
+        live &&
+        Math.hypot(live.x - arrow.x, live.y - arrow.y) < live.r + arrow.r + 6 * scale;
 
       if (hitTarget || arrow.life <= 0) {
         arrow.done = true;
-        const ix = hitTarget ? target.x : arrow.x;
-        const iy = hitTarget ? target.y : arrow.y;
+        const ix = hitTarget ? live.x : arrow.x;
+        const iy = hitTarget ? live.y : arrow.y;
         const dir = arrow.angle;
 
         // An arrow makes a hole, not a shockwave: a tiny puncture flare plus a
@@ -7113,9 +7160,9 @@
         }
 
         if (hitTarget) {
-          const angle = Math.atan2(target.y - arrow.y, target.x - arrow.x);
+          const hitAngle = Math.atan2(live.y - arrow.y, live.x - arrow.x);
           // A 28-arrow volley must not stack full ultimate-class feedback.
-          damageFighter(target, arrow.damage, angle, "ultimate", arrow.owner, { light: true });
+          damageFighter(live, arrow.damage, hitAngle, "ultimate", arrow.owner, { light: true });
         }
       }
     }
@@ -11345,7 +11392,8 @@
 
   function pveTarget() {
     if (lockTarget && !lockTarget.dead) return lockTarget;
-    return nearestEnemy(red) || blue;
+    // Never hand back a corpse: allies keep the round going in team fights.
+    return nearestEnemy(red) || (blue && !blue.dead ? blue : null);
   }
 
   function pveAbilityReady() {

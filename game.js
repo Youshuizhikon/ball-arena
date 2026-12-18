@@ -5237,6 +5237,10 @@
     else if (character.id === "volt") castExcalibur(attacker, live);
     else if (character.id === "umbra") castAcheronUltimate(attacker, live);
     else if (character.id === "cyrene") castCyreneUltimate(attacker, live);
+    // 宿傩 / 五条悟 share the "signature" projectile path (竈·開 / 茈). Missing
+    // these branches spent the meter for a silent no-op.
+    else if (character.id === "blaze") fireTechniqueProjectile(attacker, live, "fire");
+    else if (character.id === "frost") fireTechniqueProjectile(attacker, live, "purple");
   }
 
   function activeDomains() {

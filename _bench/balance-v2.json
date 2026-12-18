@@ -1,0 +1,707 @@
+{
+ "m1": {
+  "blaze>frost": {
+   "a": "blaze",
+   "b": "frost",
+   "rounds": 6,
+   "wins": 4,
+   "losses": 2,
+   "timeouts": 0,
+   "avgSeconds": 13.5,
+   "avgHits": 49.2,
+   "casts": {
+    "blackFlash": 13,
+    "gojo.cang": 11,
+    "gojo.teleport": 6,
+    "dodge": 4,
+    "gojo.he": 1,
+    "sukuna.summon": 6,
+    "domain.open": 6,
+    "sukuna.chimera": 5,
+    "sukuna.dismantle": 6,
+    "gojo.fusion": 3,
+    "ultimate.clash": 1
+   },
+   "dmg": {
+    "frost": 2247.8,
+    "blaze": 1142.8,
+    "mahoraga": 355,
+    "chimera": 164
+   }
+  },
+  "blaze>archer": {
+   "a": "blaze",
+   "b": "archer",
+   "rounds": 6,
+   "wins": 5,
+   "losses": 1,
+   "timeouts": 0,
+   "avgSeconds": 10.3,
+   "avgHits": 52,
+   "casts": {
+    "blackFlash": 11,
+    "archer.hound": 5,
+    "ultimate.clash": 3,
+    "domain.open": 12,
+    "sukuna.summon": 6,
+    "sukuna.dismantle": 3,
+    "archer.caladbolg": 1
+   },
+   "dmg": {
+    "archer": 1526,
+    "blaze": 1390.1999999999998,
+    "mahoraga": 232
+   }
+  },
+  "blaze>volt": {
+   "a": "blaze",
+   "b": "volt",
+   "rounds": 6,
+   "wins": 6,
+   "losses": 0,
+   "timeouts": 0,
+   "avgSeconds": 10.3,
+   "avgHits": 34.7,
+   "casts": {
+    "blackFlash": 10,
+    "sukuna.dismantle": 5,
+    "saber.tactical": 8,
+    "saber.wind": 11,
+    "saber.charge": 6,
+    "saber.excalibur": 6,
+    "sukuna.summon": 6,
+    "domain.open": 6,
+    "ultimate.clash": 4
+   },
+   "dmg": {
+    "blaze": 1351,
+    "volt": 1058,
+    "mahoraga": 268
+   }
+  },
+  "blaze>umbra": {
+   "a": "blaze",
+   "b": "umbra",
+   "rounds": 6,
+   "wins": 6,
+   "losses": 0,
+   "timeouts": 0,
+   "avgSeconds": 11.5,
+   "avgHits": 44.3,
+   "casts": {
+    "blackFlash": 11,
+    "ultimate.clash": 3,
+    "acheron.ultimate": 6,
+    "sukuna.summon": 6,
+    "domain.open": 6,
+    "sukuna.dismantle": 5,
+    "sukuna.chimera": 6,
+    "sukuna.fire": 2
+   },
+   "dmg": {
+    "blaze": 1517.2000000000003,
+    "umbra": 1337.25,
+    "mahoraga": 474,
+    "chimera": 77
+   }
+  },
+  "blaze>cyrene": {
+   "a": "blaze",
+   "b": "cyrene",
+   "rounds": 6,
+   "wins": 3,
+   "losses": 3,
+   "timeouts": 0,
+   "avgSeconds": 17.6,
+   "avgHits": 68.8,
+   "casts": {
+    "blackFlash": 11,
+    "sukuna.dismantle": 11,
+    "cyrene.field": 6,
+    "sukuna.summon": 6,
+    "domain.open": 6,
+    "sukuna.chimera": 6,
+    "cyrene.ultimate": 6
+   },
+   "dmg": {
+    "cyrene": 2081,
+    "blaze": 1232.2,
+    "mahoraga": 218,
+    "chimera": 185
+   }
+  },
+  "frost>blaze": {
+   "a": "frost",
+   "b": "blaze",
+   "rounds": 6,
+   "wins": 2,
+   "losses": 4,
+   "timeouts": 0,
+   "avgSeconds": 14.3,
+   "avgHits": 53.7,
+   "casts": {
+    "blackFlash": 13,
+    "gojo.teleport": 7,
+    "sukuna.dismantle": 9,
+    "domain.open": 8,
+    "sukuna.fire": 2,
+    "gojo.cang": 14,
+    "dodge": 7,
+    "ultimate.clash": 2
+   },
+   "dmg": {
+    "frost": 1610.6000000000001,
+    "blaze": 1599
+   }
+  },
+  "frost>archer": {
+   "a": "frost",
+   "b": "archer",
+   "rounds": 6,
+   "wins": 4,
+   "losses": 2,
+   "timeouts": 0,
+   "avgSeconds": 14,
+   "avgHits": 40.3,
+   "casts": {
+    "gojo.teleport": 6,
+    "gojo.cang": 12,
+    "dodge": 9,
+    "domain.open": 8,
+    "archer.caladbolg": 3,
+    "archer.hound": 3,
+    "gojo.fusion": 2,
+    "blackFlash": 2,
+    "gojo.he": 1
+   },
+   "dmg": {
+    "frost": 1645.4,
+    "archer": 1302.5
+   }
+  },
+  "frost>volt": {
+   "a": "frost",
+   "b": "volt",
+   "rounds": 6,
+   "wins": 6,
+   "losses": 0,
+   "timeouts": 0,
+   "avgSeconds": 14,
+   "avgHits": 29.3,
+   "casts": {
+    "gojo.teleport": 9,
+    "saber.tactical": 9,
+    "saber.wind": 11,
+    "saber.charge": 6,
+    "saber.excalibur": 6,
+    "domain.open": 5,
+    "gojo.cang": 14,
+    "dodge": 8,
+    "blackFlash": 5,
+    "gojo.fusion": 2,
+    "ultimate.clash": 1
+   },
+   "dmg": {
+    "frost": 1694.0000000000002,
+    "volt": 1030
+   }
+  },
+  "frost>umbra": {
+   "a": "frost",
+   "b": "umbra",
+   "rounds": 6,
+   "wins": 4,
+   "losses": 2,
+   "timeouts": 0,
+   "avgSeconds": 18.2,
+   "avgHits": 37.7,
+   "casts": {
+    "gojo.teleport": 12,
+    "gojo.cang": 20,
+    "dodge": 7,
+    "acheron.ultimate": 6,
+    "blackFlash": 5,
+    "domain.open": 5,
+    "gojo.purple": 2,
+    "ultimate.clash": 1
+   },
+   "dmg": {
+    "frost": 2136,
+    "umbra": 1342.25
+   }
+  },
+  "frost>cyrene": {
+   "a": "frost",
+   "b": "cyrene",
+   "rounds": 6,
+   "wins": 0,
+   "losses": 6,
+   "timeouts": 0,
+   "avgSeconds": 27.5,
+   "avgHits": 40.3,
+   "casts": {
+    "gojo.cang": 28,
+    "dodge": 12,
+    "cyrene.field": 11,
+    "domain.open": 6,
+    "gojo.teleport": 8,
+    "cyrene.ultimate": 3,
+    "blackFlash": 2,
+    "gojo.purple": 1
+   },
+   "dmg": {
+    "cyrene": 1510,
+    "frost": 1646.4
+   }
+  },
+  "archer>blaze": {
+   "a": "archer",
+   "b": "blaze",
+   "rounds": 6,
+   "wins": 3,
+   "losses": 3,
+   "timeouts": 0,
+   "avgSeconds": 11.3,
+   "avgHits": 50.7,
+   "casts": {
+    "blackFlash": 11,
+    "domain.open": 12,
+    "archer.hound": 7,
+    "sukuna.dismantle": 3,
+    "ultimate.clash": 2
+   },
+   "dmg": {
+    "archer": 1425.25,
+    "blaze": 1549.1999999999998
+   }
+  },
+  "archer>frost": {
+   "a": "archer",
+   "b": "frost",
+   "rounds": 6,
+   "wins": 0,
+   "losses": 6,
+   "timeouts": 0,
+   "avgSeconds": 13.5,
+   "avgHits": 38.2,
+   "casts": {
+    "gojo.cang": 18,
+    "blackFlash": 6,
+    "gojo.teleport": 11,
+    "dodge": 10,
+    "domain.open": 8,
+    "archer.hound": 5,
+    "gojo.he": 1,
+    "ultimate.clash": 1
+   },
+   "dmg": {
+    "frost": 1739.2,
+    "archer": 781.75
+   }
+  },
+  "archer>volt": {
+   "a": "archer",
+   "b": "volt",
+   "rounds": 6,
+   "wins": 0,
+   "losses": 6,
+   "timeouts": 0,
+   "avgSeconds": 11.5,
+   "avgHits": 35.3,
+   "casts": {
+    "saber.wind": 18,
+    "archer.hound": 6,
+    "saber.tactical": 6,
+    "saber.charge": 12,
+    "saber.excalibur": 12,
+    "domain.open": 6
+   },
+   "dmg": {
+    "archer": 1313.75,
+    "volt": 1630
+   }
+  },
+  "archer>umbra": {
+   "a": "archer",
+   "b": "umbra",
+   "rounds": 6,
+   "wins": 1,
+   "losses": 5,
+   "timeouts": 0,
+   "avgSeconds": 13,
+   "avgHits": 40.3,
+   "casts": {
+    "acheron.ultimate": 6,
+    "archer.hound": 6,
+    "domain.open": 6,
+    "ultimate.clash": 1,
+    "archer.caladbolg": 1
+   },
+   "dmg": {
+    "archer": 1633.75,
+    "umbra": 1635
+   }
+  },
+  "archer>cyrene": {
+   "a": "archer",
+   "b": "cyrene",
+   "rounds": 6,
+   "wins": 1,
+   "losses": 5,
+   "timeouts": 0,
+   "avgSeconds": 19.7,
+   "avgHits": 45.5,
+   "casts": {
+    "archer.hound": 5,
+    "cyrene.field": 10,
+    "domain.open": 6,
+    "cyrene.ultimate": 5,
+    "ultimate.clash": 1,
+    "archer.caladbolg": 1,
+    "dodge": 2
+   },
+   "dmg": {
+    "cyrene": 1612,
+    "archer": 1409.25
+   }
+  },
+  "volt>blaze": {
+   "a": "volt",
+   "b": "blaze",
+   "rounds": 6,
+   "wins": 3,
+   "losses": 3,
+   "timeouts": 0,
+   "avgSeconds": 11.3,
+   "avgHits": 39.5,
+   "casts": {
+    "blackFlash": 9,
+    "saber.tactical": 9,
+    "saber.wind": 13,
+    "saber.charge": 9,
+    "saber.excalibur": 9,
+    "ultimate.clash": 4,
+    "domain.open": 6,
+    "sukuna.dismantle": 4
+   },
+   "dmg": {
+    "blaze": 1431.7999999999997,
+    "volt": 1374
+   }
+  },
+  "volt>frost": {
+   "a": "volt",
+   "b": "frost",
+   "rounds": 6,
+   "wins": 1,
+   "losses": 5,
+   "timeouts": 0,
+   "avgSeconds": 15,
+   "avgHits": 31.5,
+   "casts": {
+    "saber.tactical": 9,
+    "gojo.teleport": 8,
+    "saber.wind": 13,
+    "gojo.cang": 7,
+    "blackFlash": 4,
+    "dodge": 5,
+    "saber.charge": 7,
+    "saber.excalibur": 7,
+    "domain.open": 5,
+    "gojo.he": 3,
+    "ultimate.clash": 1,
+    "gojo.fusion": 1
+   },
+   "dmg": {
+    "frost": 1718.8000000000002,
+    "volt": 1180
+   }
+  },
+  "volt>archer": {
+   "a": "volt",
+   "b": "archer",
+   "rounds": 6,
+   "wins": 3,
+   "losses": 3,
+   "timeouts": 0,
+   "avgSeconds": 11.8,
+   "avgHits": 38.3,
+   "casts": {
+    "saber.wind": 17,
+    "saber.tactical": 7,
+    "archer.hound": 5,
+    "saber.charge": 12,
+    "saber.excalibur": 12,
+    "domain.open": 6,
+    "archer.caladbolg": 2,
+    "ultimate.clash": 1,
+    "dodge": 1
+   },
+   "dmg": {
+    "archer": 1505.5,
+    "volt": 1616
+   }
+  },
+  "volt>umbra": {
+   "a": "volt",
+   "b": "umbra",
+   "rounds": 6,
+   "wins": 2,
+   "losses": 4,
+   "timeouts": 0,
+   "avgSeconds": 13.6,
+   "avgHits": 29.8,
+   "casts": {
+    "saber.tactical": 10,
+    "saber.wind": 19,
+    "saber.charge": 12,
+    "saber.excalibur": 12,
+    "acheron.ultimate": 6,
+    "ultimate.clash": 1
+   },
+   "dmg": {
+    "volt": 1766,
+    "umbra": 1574.25
+   }
+  },
+  "volt>cyrene": {
+   "a": "volt",
+   "b": "cyrene",
+   "rounds": 6,
+   "wins": 2,
+   "losses": 4,
+   "timeouts": 0,
+   "avgSeconds": 19.1,
+   "avgHits": 35.2,
+   "casts": {
+    "saber.tactical": 13,
+    "saber.wind": 16,
+    "cyrene.field": 9,
+    "saber.charge": 11,
+    "saber.excalibur": 11,
+    "cyrene.ultimate": 5,
+    "dodge": 1,
+    "ultimate.clash": 1
+   },
+   "dmg": {
+    "cyrene": 1473,
+    "volt": 1670
+   }
+  },
+  "umbra>blaze": {
+   "a": "umbra",
+   "b": "blaze",
+   "rounds": 6,
+   "wins": 5,
+   "losses": 1,
+   "timeouts": 0,
+   "avgSeconds": 12.5,
+   "avgHits": 46.5,
+   "casts": {
+    "blackFlash": 12,
+    "acheron.ultimate": 6,
+    "domain.open": 6,
+    "sukuna.dismantle": 5
+   },
+   "dmg": {
+    "umbra": 1546,
+    "blaze": 1626.4
+   }
+  },
+  "umbra>frost": {
+   "a": "umbra",
+   "b": "frost",
+   "rounds": 6,
+   "wins": 1,
+   "losses": 5,
+   "timeouts": 0,
+   "avgSeconds": 16.1,
+   "avgHits": 36.2,
+   "casts": {
+    "gojo.teleport": 11,
+    "acheron.ultimate": 6,
+    "domain.open": 6,
+    "gojo.cang": 11,
+    "blackFlash": 7,
+    "dodge": 4,
+    "gojo.he": 3
+   },
+   "dmg": {
+    "frost": 2144.4,
+    "umbra": 1238.75
+   }
+  },
+  "umbra>archer": {
+   "a": "umbra",
+   "b": "archer",
+   "rounds": 6,
+   "wins": 4,
+   "losses": 2,
+   "timeouts": 0,
+   "avgSeconds": 13.1,
+   "avgHits": 40.3,
+   "casts": {
+    "acheron.ultimate": 6,
+    "domain.open": 6,
+    "archer.hound": 6,
+    "archer.caladbolg": 2
+   },
+   "dmg": {
+    "archer": 1699.25,
+    "umbra": 1627.5
+   }
+  },
+  "umbra>volt": {
+   "a": "umbra",
+   "b": "volt",
+   "rounds": 6,
+   "wins": 6,
+   "losses": 0,
+   "timeouts": 0,
+   "avgSeconds": 13.1,
+   "avgHits": 28.3,
+   "casts": {
+    "saber.wind": 16,
+    "saber.tactical": 11,
+    "acheron.ultimate": 6,
+    "saber.charge": 10,
+    "saber.excalibur": 10,
+    "ultimate.clash": 1
+   },
+   "dmg": {
+    "umbra": 1625.25,
+    "volt": 1584
+   }
+  },
+  "umbra>cyrene": {
+   "a": "umbra",
+   "b": "cyrene",
+   "rounds": 6,
+   "wins": 6,
+   "losses": 0,
+   "timeouts": 0,
+   "avgSeconds": 20.8,
+   "avgHits": 28.5,
+   "casts": {
+    "acheron.ultimate": 7,
+    "cyrene.field": 12
+   },
+   "dmg": {
+    "cyrene": 1300,
+    "umbra": 1800
+   }
+  },
+  "cyrene>blaze": {
+   "a": "cyrene",
+   "b": "blaze",
+   "rounds": 6,
+   "wins": 6,
+   "losses": 0,
+   "timeouts": 0,
+   "avgSeconds": 16.9,
+   "avgHits": 45.8,
+   "casts": {
+    "blackFlash": 8,
+    "sukuna.dismantle": 8,
+    "cyrene.field": 6,
+    "domain.open": 6,
+    "cyrene.ultimate": 6,
+    "sukuna.fire": 1
+   },
+   "dmg": {
+    "cyrene": 1550,
+    "blaze": 991.6
+   }
+  },
+  "cyrene>frost": {
+   "a": "cyrene",
+   "b": "frost",
+   "rounds": 6,
+   "wins": 4,
+   "losses": 2,
+   "timeouts": 0,
+   "avgSeconds": 26.6,
+   "avgHits": 38.7,
+   "casts": {
+    "gojo.cang": 28,
+    "cyrene.field": 12,
+    "ultimate.clash": 1,
+    "domain.open": 6,
+    "cyrene.ultimate": 2,
+    "dodge": 6,
+    "gojo.teleport": 4,
+    "gojo.fusion": 2,
+    "gojo.he": 1,
+    "blackFlash": 2,
+    "gojo.purple": 1
+   },
+   "dmg": {
+    "cyrene": 1476,
+    "frost": 1662.4
+   }
+  },
+  "cyrene>archer": {
+   "a": "cyrene",
+   "b": "archer",
+   "rounds": 6,
+   "wins": 6,
+   "losses": 0,
+   "timeouts": 0,
+   "avgSeconds": 22.1,
+   "avgHits": 39.3,
+   "casts": {
+    "archer.hound": 8,
+    "cyrene.field": 8,
+    "dodge": 3,
+    "cyrene.ultimate": 5,
+    "domain.open": 4
+   },
+   "dmg": {
+    "cyrene": 1585,
+    "archer": 1132.5
+   }
+  },
+  "cyrene>volt": {
+   "a": "cyrene",
+   "b": "volt",
+   "rounds": 6,
+   "wins": 4,
+   "losses": 2,
+   "timeouts": 0,
+   "avgSeconds": 19.1,
+   "avgHits": 36,
+   "casts": {
+    "saber.tactical": 13,
+    "cyrene.field": 10,
+    "saber.wind": 15,
+    "saber.charge": 12,
+    "saber.excalibur": 12,
+    "ultimate.clash": 1,
+    "cyrene.ultimate": 5
+   },
+   "dmg": {
+    "cyrene": 1561,
+    "volt": 1694
+   }
+  },
+  "cyrene>umbra": {
+   "a": "cyrene",
+   "b": "umbra",
+   "rounds": 6,
+   "wins": 1,
+   "losses": 5,
+   "timeouts": 0,
+   "avgSeconds": 19.9,
+   "avgHits": 31.3,
+   "casts": {
+    "acheron.ultimate": 7,
+    "cyrene.field": 11,
+    "cyrene.ultimate": 1
+   },
+   "dmg": {
+    "cyrene": 1432,
+    "umbra": 1759.5
+   }
+  }
+ }
+}

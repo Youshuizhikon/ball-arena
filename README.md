@@ -212,6 +212,6 @@ AI 三个新行为可通过 `BallArenaBench.setTuning({inertia,opening,focus})` 
 - **黄泉**：HP 290 → 270，速度 212 → 200，八雷飞渡 CD 3.6 → 4.6。
 - **宿傩领域**：伏魔御厨子 interval 0.18 → 0.22、intensity 1.45 → 1.3（实测原本只有 80/人，并非 4 倍强，因此温和下调）。
 - **红A 补偿**：速度 196 → 204；无限剑制每跳 4 → 5；赤原猎犬命中附加 0.9 秒减速。
-- **修复**：红A 战术永不触发；带领域角色终结技被 `meterReady`/领域冷却锁死；宿傩五条悟终结技缺分支；`lastUltimateByTeam` 跨回合残留。
+- **修复**：红A 战术永不触发；带领域角色终结技被 `meterReady`/领域冷却锁死；宿傩五条悟终结技缺分支（`finishUltimateCast` 空放，扣咒力无伤害、无语音）；`lastUltimateByTeam` 跨回合残留。
 
-实测胜率矩阵见 [`_bench/README.md`](_bench/README.md)。红A 仍偏弱（约 13%），需要后续单独处理。
+实测胜率矩阵见 [`_bench/README.md`](_bench/README.md)。补上终极技分支后的 v2 数据：宿傩 80%、黄泉 73.3%、昔涟 70%、五条悟 53.3%、Saber 36.7%、红A 16.7%。红A 仍偏弱，需要后续单独处理。

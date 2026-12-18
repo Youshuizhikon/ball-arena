@@ -27,7 +27,7 @@
     "speed": 185,
     "radius": 24,
     "damage": 14,
-    "attackCooldown": 0.82,
+    "attackCooldown": 0.86,
     "windup": 0.2,
     "recover": 0.12,
     "reach": 32

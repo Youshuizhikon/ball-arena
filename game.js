@@ -201,6 +201,11 @@
     fxLabel: document.getElementById("fxLabel"),
     sfxBtn: document.getElementById("sfxBtn"),
     sfxLabel: document.getElementById("sfxLabel"),
+    aiDebugBtn: document.getElementById("aiDebugBtn"),
+    aiDebugLabel: document.getElementById("aiDebugLabel"),
+    aiDebugPanel: document.getElementById("aiDebugPanel"),
+    aiDebugBody: document.getElementById("aiDebugBody"),
+    aiDebugClose: document.getElementById("aiDebugClose"),
     cameraBtn: document.getElementById("cameraBtn"),
     cameraLabel: document.getElementById("cameraLabel"),
     expandBtn: document.getElementById("expandBtn"),
@@ -798,6 +803,8 @@
   let red = null;
   let blue = null;
   let hudRefreshTimer = 0;
+  let aiDebugOn = false;
+  let aiDebugTimer = 0;
 
   let weatherFx = null;
 
@@ -2093,6 +2100,7 @@
     S.domain2 = null;
     S.domainClash = null;
     S.pendingDomainClash = null;
+    resetTeamFocus();
     S.acheron = null;
     resetHollowState();
     S.overtime = false;
@@ -2117,6 +2125,9 @@
     S.residues = [];
     S.ultClash = null;
     S.lastUltimate = null;
+    // Round-local memory: a fresh round starts at elapsed 0, so the previous
+    // round's timestamps would read as "just cast" and mute both teams.
+    S.lastUltimateByTeam = { red: -99, blue: -99 };
 
     cancelIncantation();
 
@@ -2750,7 +2761,6 @@
     if (
       S.mode !== "training" &&
       fighter.meter >= fighter.meterMax &&
-      fighter.domainCd <= 0 &&
       !fighter.meterReady &&
       !fighter.dead
     ) {
@@ -2765,11 +2775,11 @@
       fighter.meterReady
     ) {
       const domainBlocked = !!fighter.char.domain && teamHasDomain(fighter.team);
-      // A blocked domain must not block the damaging ultimate as well.
+      // A blocked domain must not block the damaging ultimate as well, and a
+      // domain on cooldown must not hold the ultimate hostage until it is back.
       const canCast =
         !isVoidLocked(fighter) &&
         !fighter.cast &&
-        (domainBlocked || fighter.domainCd <= 0) &&
         (!!fighter.char.domain || fighter.stunTimer <= 0);
       if (canCast) fighter.ultDelay = Math.max(0, fighter.ultDelay - dt);
       // Allies must target the enemy team, not "the other primary".
@@ -2818,7 +2828,7 @@
   const AI_RESOURCE_PLANS = {
     blaze: { tacticFloor: 0.55, ultFloor: 0.82, dodgeChance: 0.4 },
     frost: { tacticFloor: 0.5, ultFloor: 0.85, dodgeChance: 0.5 },
-    archer: { tacticFloor: 0.4, ultFloor: 0.95, dodgeChance: 0.7 },
+    archer: { tacticFloor: 0.25, ultFloor: 0.95, dodgeChance: 0.7 },
     volt: { tacticFloor: 0.3, ultFloor: 0.9, dodgeChance: 0.55 },
     umbra: { tacticFloor: 0.45, ultFloor: 0.9, dodgeChance: 0.5 },
     cyrene: { tacticFloor: 0.35, ultFloor: 1, dodgeChance: 0.6 },
@@ -2918,6 +2928,21 @@
     return meter - cost >= plan.tacticFloor;
   }
 
+  // A/B switches for the benchmark. All enabled in normal play.
+  const aiTuning = { inertia: true, opening: true, focus: true };
+
+  // A3 — is the opponent stuck in a commitment we can punish?
+  function aiFoeOpening(target) {
+    if (!target || target.dead) return 0;
+    let opening = 0;
+    if (target.cast) opening = Math.max(opening, 1);
+    if ((target.stunTimer || 0) > 0.1) opening = Math.max(opening, 0.85);
+    if (target.action === "chargedCang") opening = Math.max(opening, 0.9);
+    if (target.action === "windup") opening = Math.max(opening, 0.6);
+    if (target.action === "recover") opening = Math.max(opening, 0.35);
+    return opening;
+  }
+
   // P0: score every option and take the best one.
   function chooseAIIntent(me, target, dist, ctx) {
     const char = me.char;
@@ -2933,6 +2958,8 @@
     // only give ground when we are the ones about to die.
     const finishing = foeHpPct < 0.35;
     const losing = hpPct < 0.3;
+    // A3: a target mid-chant / stunned / whiffing is a free window.
+    const opening = aiTuning.opening ? aiFoeOpening(target) : 0;
     const scores = {};
 
     // Domain — the biggest swing; best when the opponent is already bleeding.
@@ -2942,7 +2969,7 @@
       (me.domainCd || 0) <= 0 &&
       !teamHasDomain(me.team)
     ) {
-      scores.domain = 72 + (1 - foeHpPct) * 60 + (1 - hpPct) * 25;
+      scores.domain = 72 + (1 - foeHpPct) * 60 + (1 - hpPct) * 25 + opening * 18;
     }
 
     // Ultimate — the finishing blow when no domain is waiting.
@@ -2952,7 +2979,7 @@
       const ready = me.meterReady || meter >= threshold;
       const rangeOk = !isMelee || dist < 460 * scale;
       if (ready && rangeOk) {
-        let score = 56 + (1 - foeHpPct) * 46;
+        let score = 56 + (1 - foeHpPct) * 46 + opening * 12;
         // Keep the meter for the domain if one is still available.
         if (ctx.plan.reserveForDomain) score -= 58;
         if (ctx.threat) score -= 18;
@@ -2969,7 +2996,7 @@
       const rangeOk = isMelee
         ? dist < 520 * scale
         : dist > 70 * scale && dist < 580 * scale;
-      if (rangeOk) scores.tactical = 40 + (1 - foeHpPct) * 22;
+      if (rangeOk) scores.tactical = 40 + (1 - foeHpPct) * 22 + opening * 14;
     }
 
     // Basic — only scores while the swing is actually ready, so it cannot be
@@ -2977,34 +3004,58 @@
     if (me.cooldown <= 0) {
       const inRange = isMelee ? dist <= reach * 1.06 : dist < 560 * scale;
       if (inRange) {
-        scores.basic = 34 + (ctx.threat ? -12 : 8) + (finishing ? 26 : 0);
+        scores.basic =
+          34 + (ctx.threat ? -12 : 8) + (finishing ? 26 : 0) + opening * 24;
       }
     }
 
     // Approach — the default filler. Close the gap and set up the next swing
     // instead of backing off while the attack is on cooldown.
     scores.approach =
-      26 + (finishing ? 34 : 0) + (isMelee ? 6 : 0) - (losing ? 8 : 0);
+      26 + (finishing ? 34 : 0) + (isMelee ? 6 : 0) - (losing ? 8 : 0) + opening * 22;
 
     // Reposition — giving up ground. Only when genuinely losing or resetting
-    // spacing, and never while the opponent is nearly dead.
-    if (!finishing) {
+    // spacing, never while the opponent is nearly dead or standing wide open.
+    if (!finishing && opening < 0.5) {
       if (losing) scores.reposition = ctx.threat ? 56 : 36;
       else if (ctx.threat) scores.reposition = 22;
       else if (!isMelee) scores.reposition = 16;
       else scores.reposition = 4;
     }
 
+    // A2 — commitment inertia: keep the current plan unless another option
+    // clearly beats it, so the AI stops dithering between approach and retreat.
+    const previous = ctx.previous;
+    if (aiTuning.inertia && previous && scores[previous] !== undefined) scores[previous] *= 1.16;
+
     // Weighted jitter so the AI does not look like a metronome.
     let best = "approach";
     let bestScore = -Infinity;
+    const rounded = {};
     for (const intent of Object.keys(scores)) {
+      rounded[intent] = Math.round(scores[intent] * 10) / 10;
       const jittered = scores[intent] * rand(0.93, 1.07);
       if (jittered > bestScore) {
         bestScore = jittered;
         best = intent;
       }
     }
+
+    // D3 — expose the decision so the debug panel can show it.
+    me.aiDebug = {
+      intent: best,
+      scores: rounded,
+      opening,
+      target: target.char ? target.char.name : target.name || "-",
+      foeHp: Math.round(foeHpPct * 100),
+      myHp: Math.round(hpPct * 100),
+      threat: ctx.threat ? "!" : "-",
+      reserveDomain: !!ctx.plan.reserveForDomain,
+      ultFloor: ctx.plan.ultFloor,
+      tacticFloor: ctx.plan.tacticFloor,
+      focus: teamFocusTarget(me.team),
+      at: S.time,
+    };
     return best;
   }
 
@@ -3023,12 +3074,68 @@
   }
 
   /* ------------------------------------------------------------------
+     C1 — team focus fire. A hit marks its victim as the team's target so
+     everyone converges, instead of each fighter picking its own opponent.
+     ------------------------------------------------------------------ */
+  const teamFocus = {
+    red: { unit: null, until: 0 },
+    blue: { unit: null, until: 0 },
+  };
+
+  function setTeamFocus(team, unit, duration = 2.8, force = false) {
+    if (!aiTuning.focus) return;
+    if (!team || !unit || unit.dead) return;
+    const slot = teamFocus[team] || (teamFocus[team] = { unit: null, until: 0 });
+    const current = teamFocusTarget(team);
+    if (current && current !== unit && !force) {
+      // Keep the locked target unless the new one is clearly weaker.
+      const currentHp = current.hp / Math.max(1, current.maxHp);
+      const nextHp = unit.hp / Math.max(1, unit.maxHp);
+      if (nextHp > currentHp - 0.1) return;
+    }
+    slot.unit = unit;
+    slot.until = S.elapsed + duration;
+  }
+
+  function teamFocusTarget(team) {
+    const slot = teamFocus[team];
+    if (!slot || !slot.unit || slot.unit.dead) return null;
+    if (S.elapsed > slot.until) return null;
+    return slot.unit;
+  }
+
+  function resetTeamFocus() {
+    teamFocus.red.unit = null;
+    teamFocus.red.until = 0;
+    teamFocus.blue.unit = null;
+    teamFocus.blue.until = 0;
+  }
+
+  /* ------------------------------------------------------------------
      AI target selection — focus fire instead of always hitting the closest.
      ------------------------------------------------------------------ */
   function aiPickTarget(fighter) {
     const enemies = enemyUnitsOf(fighter.team).filter((unit) => unit && !unit.dead);
     if (!enemies.length) return null;
     if (enemies.length === 1) return enemies[0];
+
+    // A killable target beats everything — switch the whole team onto it.
+    let weakest = null;
+    for (const unit of enemies) {
+      const hp = unit.hp / Math.max(1, unit.maxHp);
+      if (hp < 0.35 && (!weakest || hp < weakest.hp / Math.max(1, weakest.maxHp))) {
+        weakest = unit;
+      }
+    }
+    if (weakest && aiTuning.focus) {
+      setTeamFocus(fighter.team, weakest, 2.8, true);
+      return weakest;
+    }
+
+    // Otherwise follow the team's marked target.
+    const focus = teamFocusTarget(fighter.team);
+    if (focus && focus !== fighter && aiTuning.focus) return focus;
+
     const scale = view.scale;
     let best = null;
     let bestScore = -Infinity;
@@ -3118,9 +3225,17 @@
     }
 
     me.aiIntentTimer -= dt;
-    if (me.aiIntentTimer <= 0) {
-      me.aiIntentTimer = rand(0.5, 1.1);
-      me.aiIntent = chooseAIIntent(me, target, dist, { threat, plan });
+    // A2 — keep the previous plan only while it is still the same target; a
+    // switch of target (or an expired timer) forces a fresh decision.
+    const sameTarget = me.aiTargetRef === target;
+    if (me.aiIntentTimer <= 0 || !sameTarget) {
+      me.aiIntentTimer = rand(0.55, 1.15);
+      me.aiTargetRef = target;
+      me.aiIntent = chooseAIIntent(me, target, dist, {
+        threat,
+        plan,
+        previous: sameTarget ? me.aiIntent : null,
+      });
     }
 
     const hybridMelee = me.charId === "frost" || me.charId === "blaze";
@@ -4699,7 +4814,7 @@
     const before = fighter.meter;
     fighter.meter = Math.min(fighter.meterMax, fighter.meter + amount);
     const isCursedEnergy = !!fighter.char.meter.isCursedEnergy;
-    if (fighter.meter >= fighter.meterMax && fighter.domainCd <= 0) {
+    if (fighter.meter >= fighter.meterMax) {
       if (S.mode === "training") {
         updateMeterHud(fighter);
         return;
@@ -4738,6 +4853,10 @@
 
   function registerHit(attacker, target, damage) {
     if (!attacker || !target || attacker.dead || target.dead || S.phase !== "battle") return;
+    // C1: whoever gets hit becomes the team's mark.
+    if (attacker.team && target.team && attacker.team !== target.team) {
+      setTeamFocus(attacker.team, target);
+    }
     const character = attacker.char;
 
     if (character.id === "volt") {
@@ -6662,7 +6781,7 @@
         kind: "blade",
         radius: rand(30, 46) * intensity,
       });
-      damageFighter(target, 4, angle, "domain", owner);
+      damageFighter(target, 5, angle, "domain", owner);
       if (target.dead || S.phase !== "battle") return;
       spawnRing(dropX, dropY, target.r * 0.2, target.r * 4.4, 0.36, "255, 196, 140", 1.8);
       spawnBurst(dropX, dropY, { light: "#fff2dc", hot: "#ffb072", color: "#e0612f", rgb: "224, 97, 47" }, 10, 190);
@@ -8061,7 +8180,8 @@
               spawnResidue("scorch", target.x, target.y, { length: 78, width: 14, life: 2.2 });
               triggerImpactFrame("255, 150, 90", 0.55);
             } else if (shot.type === "hound") {
-              // 赤原猎犬 — a narrow penetrating streak along the arrow.
+              // 赤原猎犬 — a narrow penetrating streak along the arrow. The bite
+              // slows the mark so the melee archer can actually close the gap.
               pushSignatureFx({
                 kind: "pierce",
                 x: target.x,
@@ -8072,6 +8192,10 @@
                 rgb: "159, 216, 255",
                 maxLife: 0.24,
               });
+              if (!target.dead) {
+                target.slowTimer = Math.max(target.slowTimer || 0, 0.9);
+                target.slowFactor = 0.55;
+              }
             } else if (shot.type === "reversal") {
               const push = 480 * view.scale;
               target.vx += Math.cos(shot.angle) * push;
@@ -8677,7 +8801,9 @@
     fill.style.width = `${pct}%`;
     row.classList.toggle("is-ready", fighter.meterReady);
     if (fighter.meterReady) {
-      value.textContent = isCursedEnergy ? "领域" : "READY";
+      const domainReady =
+        !!fighter.char.domain && (fighter.domainCd || 0) <= 0 && !teamHasDomain(fighter.team);
+      value.textContent = isCursedEnergy && domainReady ? "领域" : "READY";
     } else if (isCursedEnergy) {
       value.textContent = `${Math.floor(fighter.meter)} / ${fighter.meterMax}`;
     } else {
@@ -9087,6 +9213,9 @@
     S.residues = [];
     S.ultClash = null;
     S.lastUltimate = null;
+    // Round-local memory: a fresh round starts at elapsed 0, so the previous
+    // round's timestamps would read as "just cast" and mute both teams.
+    S.lastUltimateByTeam = { red: -99, blue: -99 };
   }
 
   function clearHordeOverlays() {
@@ -10172,6 +10301,9 @@
     S.residues = [];
     S.ultClash = null;
     S.lastUltimate = null;
+    // Round-local memory: a fresh round starts at elapsed 0, so the previous
+    // round's timestamps would read as "just cast" and mute both teams.
+    S.lastUltimateByTeam = { red: -99, blue: -99 };
 
     if (UI.blackFlash) {
       window.clearTimeout(blackFlashTimer);
@@ -11622,7 +11754,14 @@
     const target = pveTarget();
     if (!target || target.dead) return;
     const char = me.char;
-    if (char.domain && me.meterReady) {
+    // Only steer the player to the domain while it is actually available; when
+    // it is on cooldown the same meter should fire the damaging ultimate.
+    if (
+      char.domain &&
+      me.meterReady &&
+      (me.domainCd || 0) <= 0 &&
+      !teamHasDomain(me.team)
+    ) {
       setPveHint("咒力已满：按 U 展开领域，或先用普通术式", 1.4);
       return;
     }
@@ -15590,6 +15729,14 @@
       if (blue) updateFighterHud(blue);
     }
 
+    if (aiDebugOn) {
+      aiDebugTimer -= rawDt;
+      if (aiDebugTimer <= 0) {
+        aiDebugTimer = 0.12;
+        renderAiDebug();
+      }
+    }
+
     if (!S.paused && !modalOpen) {
       if (S.saberCast) {
         S.time += rawDt;
@@ -16022,6 +16169,8 @@
     if (UI.tuneBtn) UI.tuneBtn.addEventListener("click", openTuneModal);
     if (UI.fxBtn) UI.fxBtn.addEventListener("click", togglePostFx);
     if (UI.sfxBtn) UI.sfxBtn.addEventListener("click", toggleSfx);
+    if (UI.aiDebugBtn) UI.aiDebugBtn.addEventListener("click", toggleAiDebug);
+    if (UI.aiDebugClose) UI.aiDebugClose.addEventListener("click", toggleAiDebug);
     if (UI.cameraBtn) UI.cameraBtn.addEventListener("click", cycleCameraMode);
     if (UI.teamModeSelect) {
       UI.teamModeSelect.addEventListener("change", () => {
@@ -16447,8 +16596,61 @@
     updateFxButton();
   }
 
-  function togglePostFx() {
-    if (!vfx || !vfx.ok) return;
+  /* ------------------------------------------------------------------
+     D3 — AI decision panel. Shows every fighter's current intent, the scores
+     behind it, the marked target and the opening window, so AI behaviour can
+     be inspected instead of guessed at.
+     ------------------------------------------------------------------ */
+  function renderAiDebug() {
+    if (!UI.aiDebugBody) return;
+    const groups = [
+      { team: "red", units: [red, ...redAllies] },
+      { team: "blue", units: [blue, ...blueAllies] },
+    ];
+    const parts = [];
+    for (const group of groups) {
+      const focus = teamFocusTarget(group.team);
+      parts.push(
+        `<div class="ai-debug__focus">集火目标：${focus && focus.char ? escapeHtml(focus.char.name) : "—"}</div>`,
+      );
+      for (const unit of group.units) {
+        if (!unit || unit.dead) continue;
+        const dbg = unit.aiDebug;
+        const name = unit.char ? escapeHtml(unit.char.name) : "?";
+        const roster = Object.entries((dbg && dbg.scores) || {})
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 4)
+          .map(
+            ([key, value]) =>
+              `<div class="ai-debug__line"><span class="${dbg && key === dbg.intent ? "ai-debug__intent" : ""}">${key}</span><span>${value}</span></div>`,
+          )
+          .join("");
+        parts.push(
+          `<div class="ai-debug__row">
+            <div class="ai-debug__line"><span class="ai-debug__name">${name}</span><span class="ai-debug__tag ai-debug__tag--${group.team}">${group.team === "red" ? "红" : "蓝"}${unit.isAlly ? "·副" : ""}</span></div>
+            <div class="ai-debug__line"><span>意图</span><span class="ai-debug__intent">${dbg ? escapeHtml(dbg.intent) : "—"}</span></div>
+            <div class="ai-debug__line"><span>目标</span><span>${dbg ? escapeHtml(dbg.target) : "—"}</span></div>
+            <div class="ai-debug__line ai-debug__muted"><span>HP ${Math.round(unit.hp)}/${unit.maxHp}</span><span>破绽 ${dbg ? dbg.opening.toFixed(2) : "0"}</span></div>
+            ${roster}
+          </div>`,
+        );
+      }
+    }
+    UI.aiDebugBody.innerHTML = parts.join("");
+  }
+
+  function toggleAiDebug() {
+    aiDebugOn = !aiDebugOn;
+    if (UI.aiDebugPanel) UI.aiDebugPanel.hidden = !aiDebugOn;
+    if (UI.aiDebugLabel) UI.aiDebugLabel.textContent = aiDebugOn ? "AI 调试 开" : "AI 调试";
+    if (UI.aiDebugBtn) UI.aiDebugBtn.classList.toggle("is-active", aiDebugOn);
+    if (aiDebugOn) {
+      aiDebugTimer = 0;
+      renderAiDebug();
+    }
+  }
+
+  function togglePostFx() {    if (!vfx || !vfx.ok) return;
     setPostFxEnabled(!vfx.enabled);
   }
 
@@ -16622,6 +16824,224 @@
     requestAnimationFrame(frame);
   }
 
+
+  /* ------------------------------------------------------------------
+     D4 — headless benchmark. Steps the real simulation without rendering so
+     balance is measured instead of guessed.
+       BallArenaBench.matrix1v1({ rounds: 4 })
+       BallArenaBench.matrixTeams({ teams: [[...], ...], rounds: 3 })
+     ------------------------------------------------------------------ */
+  const benchProbe = { active: false, hits: 0, dmg: {}, casts: {} };
+
+  bus.on("combat:hit", (event) => {
+    if (!benchProbe.active || !event) return;
+    benchProbe.hits += 1;
+    const id = event.source && event.source.charId;
+    if (id) benchProbe.dmg[id] = (benchProbe.dmg[id] || 0) + (Number(event.amount) || 0);
+  });
+  bus.on("ability:cast", (event) => {
+    if (!benchProbe.active || !event) return;
+    const key = event.ability || "?";
+    benchProbe.casts[key] = (benchProbe.casts[key] || 0) + 1;
+  });
+
+  function benchStep(dt) {
+    S.time += dt;
+    if (S.saberCast) {
+      updateSaberCinematic(dt);
+    } else if (S.phase === "battle") {
+      updateBattle(dt);
+    } else if (S.phase === "countdown") {
+      updateCountdown(dt);
+    }
+    updateEffects(dt);
+    updateFighterTrails(dt);
+  }
+
+  function benchPrepare() {
+    S.training.active = false;
+    S.pve.active = false;
+    S.horde.active = false;
+    S.showcase = null;
+    S.cine = null;
+    S.saberCast = null;
+    S.mode = "battle";
+  }
+
+  function benchMatch(redIds, blueIds, maxTime) {
+    benchPrepare();
+    S.lineups = { red: redIds, blue: blueIds };
+    benchProbe.active = true;
+    benchProbe.hits = 0;
+    benchProbe.dmg = {};
+    benchProbe.casts = {};
+    beginRound(1);
+    startBattle();
+    const limit = Math.round((maxTime || 80) * 60);
+    let guard = 0;
+    while (S.phase === "battle" && guard < limit) {
+      benchStep(FIXED_STEP);
+      guard += 1;
+    }
+    benchProbe.active = false;
+    const timedOut = S.phase === "battle";
+    const winner = timedOut ? "timeout" : S.winner || "draw";
+    return {
+      winner,
+      seconds: Math.round(S.elapsed * 10) / 10,
+      hits: benchProbe.hits,
+      dmg: { ...benchProbe.dmg },
+      casts: { ...benchProbe.casts },
+    };
+  }
+
+  function benchAccumulate(rows, key, result) {
+    let row = rows[key];
+    if (!row) {
+      row = rows[key] = { wins: 0, losses: 0, timeouts: 0, seconds: 0, hits: 0, casts: {}, dmg: {} };
+    }
+    if (result.winner === "red") row.wins += 1;
+    else if (result.winner === "blue") row.losses += 1;
+    else if (result.winner === "timeout") row.timeouts += 1;
+    row.seconds += result.seconds;
+    row.hits += result.hits;
+    for (const [k, v] of Object.entries(result.casts)) row.casts[k] = (row.casts[k] || 0) + v;
+    for (const [k, v] of Object.entries(result.dmg)) row.dmg[k] = (row.dmg[k] || 0) + v;
+    return row;
+  }
+
+  function benchMatrix1v1(options = {}) {
+    const chars = options.characters || ["blaze", "frost", "archer", "volt", "umbra", "cyrene"];
+    const rounds = Math.max(1, options.rounds || 4);
+    const maxTime = options.maxTime || 80;
+    if (options.seed != null) rng.reseed(options.seed);
+    const saved = {
+      mode: S.mode,
+      lineups: S.lineups ? { red: [...S.lineups.red], blue: [...S.lineups.blue] } : null,
+      training: S.training.active,
+      pve: S.pve.active,
+      horde: S.horde.active,
+    };
+    const table = {};
+    for (const a of chars) {
+      for (const b of chars) {
+        if (a === b) continue;
+        let wins = 0;
+        let losses = 0;
+        let timeouts = 0;
+        let seconds = 0;
+        let hits = 0;
+        const casts = {};
+        const dmg = {};
+        for (let r = 0; r < rounds; r += 1) {
+          const res = benchMatch([a], [b], maxTime);
+          if (res.winner === "red") wins += 1;
+          else if (res.winner === "blue") losses += 1;
+          else timeouts += 1;
+          seconds += res.seconds;
+          hits += res.hits;
+          for (const [k, v] of Object.entries(res.casts)) casts[k] = (casts[k] || 0) + v;
+          for (const [k, v] of Object.entries(res.dmg)) dmg[k] = (dmg[k] || 0) + v;
+        }
+        table[`${a}>${b}`] = {
+          a,
+          b,
+          rounds,
+          wins,
+          losses,
+          timeouts,
+          avgSeconds: +(seconds / rounds).toFixed(1),
+          avgHits: +(hits / rounds).toFixed(1),
+          casts,
+          dmg,
+        };
+      }
+    }
+    S.lineups = saved.lineups;
+    S.mode = saved.mode;
+    S.training.active = saved.training;
+    S.pve.active = saved.pve;
+    S.horde.active = saved.horde;
+    beginRound(1);
+    return table;
+  }
+
+  function benchMatrixTeams(options = {}) {
+    const teams = options.teams || [
+      ["blaze", "frost", "archer"],
+      ["volt", "umbra", "cyrene"],
+      ["blaze", "volt", "umbra"],
+      ["frost", "archer", "cyrene"],
+      ["blaze", "archer", "cyrene"],
+      ["frost", "volt", "umbra"],
+    ];
+    const rounds = Math.max(1, options.rounds || 3);
+    const maxTime = options.maxTime || 90;
+    if (options.seed != null) rng.reseed(options.seed);
+    const saved = {
+      mode: S.mode,
+      lineups: S.lineups ? { red: [...S.lineups.red], blue: [...S.lineups.blue] } : null,
+      training: S.training.active,
+      pve: S.pve.active,
+      horde: S.horde.active,
+    };
+    const table = {};
+    for (let i = 0; i < teams.length; i += 1) {
+      for (let j = i + 1; j < teams.length; j += 1) {
+        let wins = 0;
+        let losses = 0;
+        let timeouts = 0;
+        let seconds = 0;
+        let hits = 0;
+        const casts = {};
+        const dmg = {};
+        for (let r = 0; r < rounds; r += 1) {
+          const res = benchMatch([...teams[i]], [...teams[j]], maxTime);
+          if (res.winner === "red") wins += 1;
+          else if (res.winner === "blue") losses += 1;
+          else timeouts += 1;
+          seconds += res.seconds;
+          hits += res.hits;
+          for (const [k, v] of Object.entries(res.casts)) casts[k] = (casts[k] || 0) + v;
+          for (const [k, v] of Object.entries(res.dmg)) dmg[k] = (dmg[k] || 0) + v;
+        }
+        table[`${teams[i].join("+")}>${teams[j].join("+")}`] = {
+          teamA: teams[i],
+          teamB: teams[j],
+          rounds,
+          wins,
+          losses,
+          timeouts,
+          avgSeconds: +(seconds / rounds).toFixed(1),
+          avgHits: +(hits / rounds).toFixed(1),
+          casts,
+          dmg,
+        };
+      }
+    }
+    S.lineups = saved.lineups;
+    S.mode = saved.mode;
+    S.training.active = saved.training;
+    S.pve.active = saved.pve;
+    S.horde.active = saved.horde;
+    beginRound(1);
+    return table;
+  }
+
+  window.BallArenaBench = {
+    match: benchMatch,
+    matrix1v1: benchMatrix1v1,
+    matrixTeams: benchMatrixTeams,
+    setTuning: (patch) => {
+      if (!patch) return { ...aiTuning };
+      for (const key of ["inertia", "opening", "focus"]) {
+        if (patch[key] != null) aiTuning[key] = !!patch[key];
+      }
+      return { ...aiTuning };
+    },
+    tuning: () => ({ ...aiTuning }),
+    state: () => ({ mode: S.mode, phase: S.phase, round: S.round, elapsed: S.elapsed }),
+  };
 
   init();
 })();

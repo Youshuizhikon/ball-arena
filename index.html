@@ -519,6 +519,10 @@
             <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z"/><path d="m5 16 .8 2.2L8 19l-2.2.8L5 22l-.8-2.2L2 19l2.2-.8L5 16Z"/></svg>
             <span id="fxLabel">特效 高</span>
           </button>
+          <button class="footer-tool" id="aiDebugBtn" type="button" aria-label="打开 AI 决策调试面板">
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="7" width="14" height="11" rx="2.4"/><path d="M9 4v3M15 4v3M9 18v2M15 18v2"/><circle cx="9.4" cy="12.2" r="1.1"/><circle cx="14.6" cy="12.2" r="1.1"/></svg>
+            <span id="aiDebugLabel">AI 调试</span>
+          </button>
           <button class="footer-tool" id="sfxBtn" type="button" aria-label="切换战斗音效">
             <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9H4Z"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8 8 0 0 1 0 12"/></svg>
             <span id="sfxLabel">音效 开</span>
@@ -740,6 +744,14 @@
   </div>
 
   <audio id="bgm" src="./music/DJ-Lee雨爱.mp3" preload="metadata" aria-hidden="true"></audio>
+
+  <aside class="ai-debug" id="aiDebugPanel" hidden aria-label="AI 决策调试">
+    <div class="ai-debug__head">
+      <span class="ai-debug__title">AI 决策</span>
+      <button class="ai-debug__close" id="aiDebugClose" type="button" aria-label="关闭 AI 调试">×</button>
+    </div>
+    <div class="ai-debug__body" id="aiDebugBody"></div>
+  </aside>
 
   <script src="./vendor/pixi.min.js"></script>
   <script src="./vendor/gsap.min.js"></script>

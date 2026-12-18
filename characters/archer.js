@@ -26,7 +26,7 @@
   },
   "stats": {
     "maxHp": 250,
-    "speed": 196,
+    "speed": 204,
     "radius": 24,
     "damage": 15,
     "attackCooldown": 0.78,

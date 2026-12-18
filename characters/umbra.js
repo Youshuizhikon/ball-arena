@@ -23,11 +23,11 @@
     "rgb": "180, 92, 255"
   },
   "stats": {
-    "maxHp": 290,
-    "speed": 212,
+    "maxHp": 270,
+    "speed": 200,
     "radius": 25,
     "damage": 15,
-    "attackCooldown": 0.86,
+    "attackCooldown": 0.90,
     "windup": 0.18,
     "recover": 0.13,
     "reach": 34
@@ -64,7 +64,7 @@
     "name": "八雷飞渡",
     "desc": "消耗 38 能量化作雷光掠过目标，造成雷击并施加 3 秒「虚无」：目标受到的伤害提高 10%，同时回复 3 层残梦并获得 19 点护盾。",
     "meta": "38 能量 · 回复3残梦",
-    "cooldown": 3.6,
+    "cooldown": 4.6,
     "cost": 0,
     "glyph": "雷"
   },

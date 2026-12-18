@@ -92,8 +92,8 @@
     "duration": 4.8,
     "chant": ["领域展开", "伏魔御厨子"],
     "castTime": 1.05,
-    "interval": 0.18,
-    "intensity": 1.45
+    "interval": 0.22,
+    "intensity": 1.3
   },
   "mobility": 1.24,
   "fx": {
